@@ -1,0 +1,27 @@
+# ============================================================
+#  .htaccess لـ InfinityFree - إعادة التوجيه إلى /public/
+#  ضع هذا الملف في جذر الموقع (htdocs/)
+# ============================================================
+
+# إعادة توجيه كل الطلبات إلى مجلد /public/
+RewriteEngine On
+
+# قاعدة إعادة التوجيه: كل ما ليس داخل /public/ يُعاد توجيهه إليه
+RewriteCond %{REQUEST_URI} !^/public/
+RewriteRule ^(.*)$ /public/$1 [L]
+
+# حماية المجلدات الحساسة من الوصول المباشر
+RedirectMatch 301 ^/storage(.*)$ /public/ [L]
+RedirectMatch 301 ^/system(.*)$ /public/ [L]
+RedirectMatch 301 ^/app(.*)$ /public/ [L]
+RedirectMatch 301 ^/config(.*)$ /public/ [L]
+
+# تعطيل تصفح المجلدات
+Options -Indexes
+
+# منع تنفيذ PHP خارج public/
+<FilesMatch "\.php$">
+    # إذا كان الطلب يصل مباشرة لملف PHP خارج public/، نعيد التوجيه
+    RewriteCond %{REQUEST_URI} !^/public/
+    RewriteRule (.*) /public/index.php [L]
+</FilesMatch>

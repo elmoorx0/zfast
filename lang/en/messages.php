@@ -1,0 +1,43 @@
+<?php
+/**
+ * English translations - messages
+ */
+
+return [
+    'welcome'      => 'Welcome',
+    'login'        => 'Login',
+    'logout'       => 'Logout',
+    'register'     => 'Register',
+    'email'        => 'Email',
+    'password'     => 'Password',
+    'name'         => 'Name',
+    'confirm_password' => 'Confirm Password',
+    'remember_me'  => 'Remember me',
+    'forgot_password'  => 'Forgot password?',
+    'dashboard'    => 'Dashboard',
+    'settings'     => 'Settings',
+    'profile'      => 'Profile',
+    'save'         => 'Save',
+    'cancel'       => 'Cancel',
+    'delete'       => 'Delete',
+    'edit'         => 'Edit',
+    'create'       => 'Create',
+    'search'       => 'Search',
+    'actions'      => 'Actions',
+    'status'       => 'Status',
+    'date'         => 'Date',
+    'yes'          => 'Yes',
+    'no'           => 'No',
+    'loading'      => 'Loading...',
+    'no_data'      => 'No data',
+    'success'      => 'Success',
+    'error'        => 'Error',
+    'warning'      => 'Warning',
+    'info'         => 'Info',
+    'confirm_delete' => 'Are you sure you want to delete?',
+    'page_not_found' => 'Page not found',
+    'unauthorized'   => 'Unauthorized',
+    'forbidden'      => 'Forbidden',
+    'server_error'   => 'Server error',
+    'maintenance'    => 'Site under maintenance',
+];

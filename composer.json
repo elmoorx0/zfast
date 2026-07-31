@@ -1,0 +1,42 @@
+{
+    "name": "zfast/framework",
+    "description": "إطار عمل PHP خفيف وسريع مُحسّن للاستضافات المشتركة مثل InfinityFree - Compile First, Fast by Default",
+    "type": "project",
+    "version": "1.0.0",
+    "license": "MIT",
+    "minimum-stability": "stable",
+    "require": {
+        "php": ">=8.2",
+        "ext-pdo": "*",
+        "ext-mbstring": "*",
+        "ext-json": "*"
+    },
+    "require-dev": {
+    },
+    "autoload": {
+        "psr-4": {
+            "ZFast\\": "system/",
+            "App\\": "app/"
+        },
+        "files": [
+            "app/bootstrap.php"
+        ]
+    },
+    "scripts": {
+        "build": "php build.php",
+        "dev": "php build.php --dev",
+        "status": "php build.php --status"
+    },
+    "config": {
+        "optimize-autoloader": true,
+        "classmap-authoritative": true,
+        "apcu-autoloader": true,
+        "preferred-install": "dist",
+        "sort-packages": true
+    },
+    "extra": {
+        "branch-alias": {
+            "dev-main": "1.0.x-dev"
+        }
+    }
+}
