@@ -5,10 +5,11 @@
 *.pem
 *.key
 
-# Storage (logs, cache, uploads)
+# Storage (logs, cache, uploads, sessions)
 storage/logs/*
 storage/cache/*
 storage/uploads/*
+storage/sessions/*
 storage/framework/*
 !storage/logs/.gitkeep
 !storage/cache/.gitkeep
