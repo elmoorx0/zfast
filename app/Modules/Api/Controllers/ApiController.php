@@ -1369,9 +1369,10 @@ class ApiController
         $slug = $params['slug'] ?? '';
         $template = QueryBuilder::table('templates')->where('slug', $slug)->where('status', 'active')->first();
         if (!$template) return $this->error('القالب غير موجود', 404);
+        $template = (array)$template;
 
         $ratings = QueryBuilder::table('template_ratings')
-            ->where('template_id', $template->id)
+            ->where('template_id', $template['id'])
             ->where('status', 'approved')
             ->orderBy('created_at', 'DESC')
             ->limit(20)
@@ -1389,7 +1390,7 @@ class ApiController
         }, $ratings);
 
         $avgRating = QueryBuilder::table('template_ratings')
-            ->where('template_id', $template->id)
+            ->where('template_id', $template['id'])
             ->where('status', 'approved')
             ->avg('rating');
 
