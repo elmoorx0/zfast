@@ -1006,7 +1006,7 @@ class ApiController
 
         return $this->success([
             'name'         => 'Elmoorx',
-            'domain'       => 'elmoorx.dev',
+            'domain'       => 'elmoorx.com',
             'description'  => 'منصة برمجيات متكاملة لتطوير وبيع القوالب واستئجار التطبيقات',
             'stats'        => [
                 'projects'   => 250,

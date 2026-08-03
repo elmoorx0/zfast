@@ -68,9 +68,9 @@ class HomeController
     public function apiInfo(Request $request, array $params): Response
     {
         return Response::json([
-            'framework'  => 'ZFast',
+            'framework'  => 'Elmoorx',
             'version'    => '1.1.0',
-            'description'=> 'Lightweight PHP Framework — API Server',
+            'description'=> 'Elmoorx Platform — API Server',
             'php'        => PHP_VERSION,
             'timestamp'  => time(),
             'datetime'   => date('c'),
