@@ -460,10 +460,8 @@ class ApiController
             $qb->where('featured', 1);
         }
         if ($search) {
-            $qb->where(function($q) use ($search) {
-                $q->where('name', 'LIKE', "%{$search}%")
-                  ->orWhere('description', 'LIKE', "%{$search}%");
-            });
+            $qb->where('name', 'LIKE', "%{$search}%");
+            $qb->orWhere('description', 'LIKE', "%{$search}%");
         }
 
         $total = (clone $qb)->count();
@@ -1083,11 +1081,9 @@ class ApiController
             $qb->where('blog_categories.slug', $categorySlug);
         }
         if ($search) {
-            $qb->where(function($q) use ($search) {
-                $q->where('posts.title', 'LIKE', "%{$search}%")
-                  ->orWhere('posts.content', 'LIKE', "%{$search}%")
-                  ->orWhere('posts.excerpt', 'LIKE', "%{$search}%");
-            });
+            $qb->where('posts.title', 'LIKE', "%{$search}%");
+            $qb->orWhere('posts.content', 'LIKE', "%{$search}%");
+            $qb->orWhere('posts.excerpt', 'LIKE', "%{$search}%");
         }
 
         $total = (clone $qb)->count();
