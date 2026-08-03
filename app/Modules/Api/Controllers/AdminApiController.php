@@ -34,6 +34,34 @@ class AdminApiController
         ], $status);
     }
 
+
+    /**
+     * Get authenticated admin user
+     */
+    private function getAuthUser(Request $request): ?array
+    {
+        $authHeader = $request->header('Authorization') ?? '';
+        if (!preg_match('/Bearer\s+(.+)/i', $authHeader, $matches)) {
+            return null;
+        }
+
+        $token = trim($matches[1]);
+        $payload = Jwt::decode($token);
+
+        if ($payload === null) {
+            return null;
+        }
+
+        $userId = $payload['user_id'] ?? null;
+        $user = QueryBuilder::table('users')->where('id', $userId)->where('active', 1)->first();
+
+        if (!$user) {
+            return null;
+        }
+
+        return (array)$user;
+    }
+
     private function requireAdmin(Request $request): ?Response
     {
         $authHeader = $request->header('Authorization') ?? '';
@@ -594,6 +622,246 @@ class AdminApiController
 
 
 
+
+
+
+
+
+    // ============================================================
+    //  BLOG MANAGEMENT
+    // ============================================================
+
+    /**
+     * GET /api/v1/admin/blog
+     */
+    public function listBlogPosts(Request $request, array $params): Response
+    {
+        $authError = $this->requireAdmin($request);
+        if ($authError !== null) return $authError;
+
+        $posts = QueryBuilder::table('posts')
+            ->select('posts.*', 'blog_categories.name as category_name', 'blog_categories.slug as category_slug', 'blog_categories.color as category_color', 'users.name as author_name')
+            ->join('blog_categories', 'blog_categories.id', '=', 'posts.category_id', 'LEFT')
+            ->join('users', 'users.id', '=', 'posts.user_id', 'LEFT')
+            ->orderBy('posts.created_at', 'DESC')
+            ->limit(100)
+            ->get();
+
+        return $this->success($posts);
+    }
+
+    /**
+     * POST /api/v1/admin/blog
+     */
+    public function createBlogPost(Request $request, array $params): Response
+    {
+        $authError = $this->requireAdmin($request);
+        if ($authError !== null) return $authError;
+
+        $user = $this->getAuthUser($request);
+        $data = $request->json();
+
+        if (empty($data['title']) || empty($data['slug'])) {
+            return $this->error('العنوان والـ slug مطلوبان', 422);
+        }
+
+        $existing = QueryBuilder::table('posts')->where('slug', $data['slug'])->first();
+        if ($existing) {
+            return $this->error('الـ slug مستخدم بالفعل', 409);
+        }
+
+        $id = QueryBuilder::table('posts')->insert([
+            'user_id'     => $user['id'],
+            'category_id' => !empty($data['category_id']) ? (int)$data['category_id'] : null,
+            'title'       => $data['title'],
+            'slug'        => $data['slug'],
+            'content'     => $data['content'] ?? '',
+            'excerpt'     => $data['excerpt'] ?? null,
+            'tags'        => $data['tags'] ?? null,
+            'read_time'   => (int)($data['read_time'] ?? 5),
+            'published'   => (int)($data['published'] ?? 1),
+            'featured'    => (int)($data['featured'] ?? 0),
+            'image'       => $data['image'] ?? null,
+            'views'       => 0,
+            'created_at'  => date('Y-m-d H:i:s'),
+        ]);
+
+        return $this->success(['id' => $id], 201, 'تم إنشاء المقال بنجاح');
+    }
+
+    /**
+     * PUT /api/v1/admin/blog/{id}
+     */
+    public function updateBlogPost(Request $request, array $params): Response
+    {
+        $authError = $this->requireAdmin($request);
+        if ($authError !== null) return $authError;
+
+        $id = (int)($params['id'] ?? 0);
+        $post = QueryBuilder::table('posts')->where('id', $id)->first();
+        if (!$post) {
+            return $this->error('المقال غير موجود', 404);
+        }
+
+        $data = $request->json();
+        $update = [];
+
+        $fields = ['title', 'slug', 'content', 'excerpt', 'tags', 'image', 'read_time', 'published', 'featured', 'category_id'];
+        foreach ($fields as $field) {
+            if (isset($data[$field])) {
+                $update[$field] = $field === 'read_time' || $field === 'published' || $field === 'featured' || $field === 'category_id'
+                    ? (int)$data[$field]
+                    : $data[$field];
+            }
+        }
+
+        if (empty($update)) {
+            return $this->error('لا توجد بيانات للتحديث', 422);
+        }
+
+        QueryBuilder::table('posts')->where('id', $id)->update($update);
+        return $this->success(null, 200, 'تم تحديث المقال');
+    }
+
+    /**
+     * DELETE /api/v1/admin/blog/{id}
+     */
+    public function deleteBlogPost(Request $request, array $params): Response
+    {
+        $authError = $this->requireAdmin($request);
+        if ($authError !== null) return $authError;
+
+        $id = (int)($params['id'] ?? 0);
+        QueryBuilder::table('posts')->where('id', $id)->delete();
+        return $this->success(null, 200, 'تم حذف المقال');
+    }
+
+    // ============================================================
+    //  FILE UPLOAD
+    // ============================================================
+
+    /**
+     * POST /api/v1/admin/upload
+     * Multipart form data: file=..., type=avatar|template|blog
+     */
+    public function uploadFile(Request $request, array $params): Response
+    {
+        $authError = $this->requireAdmin($request);
+        if ($authError !== null) return $authError;
+
+        $type = $request->post('type') ?? 'general';
+        $allowedTypes = ['avatar', 'template', 'blog', 'general'];
+        if (!in_array($type, $allowedTypes)) {
+            $type = 'general';
+        }
+
+        // Check if file was uploaded
+        if (!isset($_FILES['file']) || $_FILES['file']['error'] !== UPLOAD_ERR_OK) {
+            return $this->error('لم يتم رفع أي ملف', 422);
+        }
+
+        $file = $_FILES['file'];
+        $maxSize = 5 * 1024 * 1024; // 5MB
+
+        // Validate size
+        if ($file['size'] > $maxSize) {
+            return $this->error('حجم الملف كبير جداً (الحد الأقصى 5MB)', 422);
+        }
+
+        // Validate mime type
+        $allowedMimes = ['image/jpeg', 'image/png', 'image/webp', 'image/svg+xml', 'image/gif'];
+        $finfo = finfo_open(FILEINFO_MIME_TYPE);
+        $mimeType = finfo_file($finfo, $file['tmp_name']);
+        finfo_close($finfo);
+
+        if (!in_array($mimeType, $allowedMimes)) {
+            return $this->error('نوع الملف غير مدعوم. الأنواع المسموحة: JPG, PNG, WebP, SVG, GIF', 422);
+        }
+
+        // Generate unique filename
+        $ext = pathinfo($file['name'], PATHINFO_EXTENSION);
+        $filename = $type . '_' . date('Ymd') . '_' . bin2hex(random_bytes(8)) . '.' . $ext;
+        $uploadDir = "/var/www/zfast/storage/uploads/{$type}s/";
+        $uploadPath = $uploadDir . $filename;
+
+        // Move file
+        if (!move_uploaded_file($file['tmp_name'], $uploadPath)) {
+            return $this->error('فشل رفع الملف', 500);
+        }
+
+        // Return URL
+        $url = "/uploads/{$type}s/{$filename}";
+
+        return $this->success([
+            'url'      => $url,
+            'filename' => $filename,
+            'size'     => $file['size'],
+            'type'     => $mimeType,
+        ], 201, 'تم رفع الملف بنجاح');
+    }
+
+    /**
+     * POST /api/v1/me/avatar (user uploads own avatar)
+     */
+    public function uploadAvatar(Request $request, array $params): Response
+    {
+        $authHeader = $request->header('Authorization') ?? '';
+        if (!preg_match('/Bearer\s+(.+)/i', $authHeader, $matches)) {
+            return $this->error('غير مصرح', 401);
+        }
+
+        $payload = \ZFast\System\Auth\Jwt::decode(trim($matches[1]));
+        if ($payload === null) {
+            return $this->error('جلسة غير صالحة', 401);
+        }
+
+        $userId = $payload['user_id'];
+        $user = QueryBuilder::table('users')->where('id', $userId)->where('active', 1)->first();
+        if (!$user) {
+            return $this->error('المستخدم غير موجود', 401);
+        }
+
+        if (!isset($_FILES['file']) || $_FILES['file']['error'] !== UPLOAD_ERR_OK) {
+            return $this->error('لم يتم رفع أي ملف', 422);
+        }
+
+        $file = $_FILES['file'];
+        $maxSize = 2 * 1024 * 1024; // 2MB for avatars
+
+        if ($file['size'] > $maxSize) {
+            return $this->error('حجم الصورة كبير جداً (الحد الأقصى 2MB)', 422);
+        }
+
+        $allowedMimes = ['image/jpeg', 'image/png', 'image/webp'];
+        $finfo = finfo_open(FILEINFO_MIME_TYPE);
+        $mimeType = finfo_file($finfo, $file['tmp_name']);
+        finfo_close($finfo);
+
+        if (!in_array($mimeType, $allowedMimes)) {
+            return $this->error('نوع الصورة غير مدعوم. استخدم JPG, PNG, أو WebP', 422);
+        }
+
+        $ext = pathinfo($file['name'], PATHINFO_EXTENSION);
+        $filename = 'avatar_' . $userId . '_' . date('Ymd') . '_' . bin2hex(random_bytes(4)) . '.' . $ext;
+        $uploadDir = "/var/www/zfast/storage/uploads/avatars/";
+        $uploadPath = $uploadDir . $filename;
+
+        if (!move_uploaded_file($file['tmp_name'], $uploadPath)) {
+            return $this->error('فشل رفع الصورة', 500);
+        }
+
+        $url = "/uploads/avatars/{$filename}";
+
+        // Update user avatar
+        QueryBuilder::table('users')->where('id', $userId)->update([
+            'avatar' => $url,
+        ]);
+
+        return $this->success([
+            'url'   => $url,
+            'avatar' => $url,
+        ], 200, 'تم تحديث الصورة الشخصية');
+    }
 
     // ============================================================
     //  SITE SETTINGS

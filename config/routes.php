@@ -81,6 +81,11 @@ $router->group(['prefix' => 'api'], function (Router $router) {
         $router->get('/templates/{slug}/ratings', [ApiController::class, 'listTemplateRatings'])->name('api.v1.templates.ratings');
         $router->post('/templates/{slug}/ratings', [ApiController::class, 'addTemplateRating'])->name('api.v1.templates.ratings.add');
 
+
+        // File Upload
+        $router->post('/me/avatar', [AdminApiController::class, 'uploadAvatar'])->name('api.v1.me.avatar');
+        $router->post('/admin/upload', [AdminApiController::class, 'uploadFile'])->name('api.v1.admin.upload');
+
         // Contact
         $router->post('/contact', [ApiController::class, 'submitContact'])->name('api.v1.contact');
 
@@ -101,6 +106,13 @@ $router->group(['prefix' => 'api'], function (Router $router) {
             $router->get('/stats', [AdminApiController::class, 'stats'])->name('api.v1.admin.stats');
 
 
+
+
+            // Blog Management
+            $router->get('/blog', [AdminApiController::class, 'listBlogPosts'])->name('api.v1.admin.blog.list');
+            $router->post('/blog', [AdminApiController::class, 'createBlogPost'])->name('api.v1.admin.blog.create');
+            $router->put('/blog/{id}', [AdminApiController::class, 'updateBlogPost'])->name('api.v1.admin.blog.update');
+            $router->delete('/blog/{id}', [AdminApiController::class, 'deleteBlogPost'])->name('api.v1.admin.blog.delete');
 
             // Settings
             $router->get('/settings', [AdminApiController::class, 'listSettings'])->name('api.v1.admin.settings.list');
@@ -140,6 +152,11 @@ $router->group(['prefix' => 'api'], function (Router $router) {
         // Template ratings
         $router->get('/templates/{slug}/ratings', [ApiController::class, 'listTemplateRatings'])->name('api.v1.templates.ratings');
         $router->post('/templates/{slug}/ratings', [ApiController::class, 'addTemplateRating'])->name('api.v1.templates.ratings.add');
+
+
+        // File Upload
+        $router->post('/me/avatar', [AdminApiController::class, 'uploadAvatar'])->name('api.v1.me.avatar');
+        $router->post('/admin/upload', [AdminApiController::class, 'uploadFile'])->name('api.v1.admin.upload');
 
         // Contact Messages
             $router->get('/contact-messages', [AdminApiController::class, 'listContactMessages'])->name('api.v1.admin.messages.list');

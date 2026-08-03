@@ -6,7 +6,7 @@
 
 header('Content-Type: application/xml; charset=UTF-8');
 
-define('ZFAST_BASE_PATH', dirname(__FILE__, 3));
+define('ZFAST_BASE_PATH', dirname(__FILE__, 2));
 require_once ZFAST_BASE_PATH . '/system/Support/DotEnv.php';
 \ZFast\System\Support\DotEnv::load(ZFAST_BASE_PATH . '/.env');
 
