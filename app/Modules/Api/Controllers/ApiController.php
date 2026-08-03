@@ -1008,6 +1008,56 @@ class ApiController
         ]);
     }
 
+
+    // ============================================================
+    //  CONTACT MESSAGES
+    // ============================================================
+
+    /**
+     * POST /api/v1/contact
+     */
+    public function submitContact(Request $request, array $params): Response
+    {
+        $rateLimit = $this->checkRateLimit($request->ip() . '.contact', 5, 1);
+        if ($rateLimit !== null) return $rateLimit;
+
+        $data = $request->json();
+
+        $name = trim($data['name'] ?? '');
+        $email = trim(strtolower($data['email'] ?? ''));
+        $service = trim($data['service'] ?? '');
+        $budget = trim($data['budget'] ?? '');
+        $message = trim($data['message'] ?? '');
+
+        // Validation
+        if (mb_strlen($name) < 2) {
+            return $this->error('الاسم يجب أن يكون حرفين على الأقل', 422, ['name' => 'الاسم قصير']);
+        }
+        if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
+            return $this->error('البريد الإلكتروني غير صالح', 422, ['email' => 'بريد غير صالح']);
+        }
+        if (mb_strlen($message) < 10) {
+            return $this->error('الرسالة يجب أن تكون 10 أحرف على الأقل', 422, ['message' => 'الرسالة قصيرة جداً']);
+        }
+
+        $id = QueryBuilder::table('contact_messages')->insert([
+            'name'       => $name,
+            'email'      => $email,
+            'service'    => $service ?: null,
+            'budget'     => $budget ?: null,
+            'message'    => $message,
+            'status'     => 'new',
+            'ip_address' => $request->ip(),
+            'user_agent' => substr($request->header('User-Agent') ?? '', 0, 1000),
+            'created_at' => date('Y-m-d H:i:s'),
+        ]);
+
+        return $this->success([
+            'id'      => $id,
+            'message' => 'تم استلام رسالتك بنجاح. سنتواصل معك خلال 24 ساعة.',
+        ], 201, 'تم إرسال الرسالة بنجاح');
+    }
+
     // ============================================================
     //  FORMATTERS
     // ============================================================

@@ -65,6 +65,9 @@ $router->group(['prefix' => 'api'], function (Router $router) {
         // Guest orders
         $router->post('/orders/guest', [ApiController::class, 'createGuestOrder'])->name('api.v1.orders.guest');
 
+        // Contact
+        $router->post('/contact', [ApiController::class, 'submitContact'])->name('api.v1.contact');
+
         // Coupons
         $router->get('/coupons/{code}/validate', [ApiController::class, 'validateCoupon'])->name('api.v1.coupons.validate');
 
