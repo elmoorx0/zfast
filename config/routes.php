@@ -101,6 +101,11 @@ $router->group(['prefix' => 'api'], function (Router $router) {
             $router->get('/stats', [AdminApiController::class, 'stats'])->name('api.v1.admin.stats');
 
 
+
+            // Settings
+            $router->get('/settings', [AdminApiController::class, 'listSettings'])->name('api.v1.admin.settings.list');
+            $router->put('/settings', [AdminApiController::class, 'updateSettings'])->name('api.v1.admin.settings.update');
+
             // Analytics
             $router->get('/analytics/revenue', [AdminApiController::class, 'revenueChart'])->name('api.v1.admin.analytics.revenue');
             $router->get('/analytics/activity', [AdminApiController::class, 'activityLog'])->name('api.v1.admin.analytics.activity');

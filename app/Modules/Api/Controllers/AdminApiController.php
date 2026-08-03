@@ -593,6 +593,68 @@ class AdminApiController
     }
 
 
+
+
+    // ============================================================
+    //  SITE SETTINGS
+    // ============================================================
+
+    /**
+     * GET /api/v1/admin/settings
+     */
+    public function listSettings(Request $request, array $params): Response
+    {
+        $authError = $this->requireAdmin($request);
+        if ($authError !== null) return $authError;
+
+        $settings = QueryBuilder::table('site_settings')
+            ->orderBy('group_name', 'ASC')
+            ->orderBy('id', 'ASC')
+            ->get();
+
+        $grouped = [];
+        foreach ($settings as $s) {
+            $s = (array)$s;
+            $group = $s['group_name'];
+            if (!isset($grouped[$group])) {
+                $grouped[$group] = [];
+            }
+            $grouped[$group][] = [
+                'id'          => (string)$s['id'],
+                'key'         => $s['key_name'],
+                'value'       => $s['value'],
+                'type'        => $s['type'],
+                'description' => $s['description'],
+            ];
+        }
+
+        return $this->success($grouped);
+    }
+
+    /**
+     * PUT /api/v1/admin/settings
+     */
+    public function updateSettings(Request $request, array $params): Response
+    {
+        $authError = $this->requireAdmin($request);
+        if ($authError !== null) return $authError;
+
+        $data = $request->json();
+        $updated = 0;
+
+        foreach ($data as $key => $value) {
+            $existing = QueryBuilder::table('site_settings')->where('key_name', $key)->first();
+            if ($existing) {
+                QueryBuilder::table('site_settings')->where('key_name', $key)->update([
+                    'value' => is_array($value) ? json_encode($value, JSON_UNESCAPED_UNICODE) : (string)$value,
+                ]);
+                $updated++;
+            }
+        }
+
+        return $this->success(['updated' => $updated], 200, 'تم تحديث الإعدادات بنجاح');
+    }
+
     // ============================================================
     //  ANALYTICS
     // ============================================================
