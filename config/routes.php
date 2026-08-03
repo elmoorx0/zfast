@@ -72,6 +72,15 @@ $router->group(['prefix' => 'api'], function (Router $router) {
         $router->post('/me/notifications/{id}/read', [ApiController::class, 'markNotificationRead'])->name('api.v1.me.notifications.read');
         $router->post('/me/notifications/read-all', [ApiController::class, 'markAllNotificationsRead'])->name('api.v1.me.notifications.read-all');
 
+
+        // Blog comments
+        $router->get('/blog/posts/{slug}/comments', [ApiController::class, 'listPostComments'])->name('api.v1.blog.comments');
+        $router->post('/blog/posts/{slug}/comments', [ApiController::class, 'addPostComment'])->name('api.v1.blog.comments.add');
+
+        // Template ratings
+        $router->get('/templates/{slug}/ratings', [ApiController::class, 'listTemplateRatings'])->name('api.v1.templates.ratings');
+        $router->post('/templates/{slug}/ratings', [ApiController::class, 'addTemplateRating'])->name('api.v1.templates.ratings.add');
+
         // Contact
         $router->post('/contact', [ApiController::class, 'submitContact'])->name('api.v1.contact');
 
@@ -111,6 +120,15 @@ $router->group(['prefix' => 'api'], function (Router $router) {
         $router->get('/me/notifications', [ApiController::class, 'myNotifications'])->name('api.v1.me.notifications');
         $router->post('/me/notifications/{id}/read', [ApiController::class, 'markNotificationRead'])->name('api.v1.me.notifications.read');
         $router->post('/me/notifications/read-all', [ApiController::class, 'markAllNotificationsRead'])->name('api.v1.me.notifications.read-all');
+
+
+        // Blog comments
+        $router->get('/blog/posts/{slug}/comments', [ApiController::class, 'listPostComments'])->name('api.v1.blog.comments');
+        $router->post('/blog/posts/{slug}/comments', [ApiController::class, 'addPostComment'])->name('api.v1.blog.comments.add');
+
+        // Template ratings
+        $router->get('/templates/{slug}/ratings', [ApiController::class, 'listTemplateRatings'])->name('api.v1.templates.ratings');
+        $router->post('/templates/{slug}/ratings', [ApiController::class, 'addTemplateRating'])->name('api.v1.templates.ratings.add');
 
         // Contact Messages
             $router->get('/contact-messages', [AdminApiController::class, 'listContactMessages'])->name('api.v1.admin.messages.list');

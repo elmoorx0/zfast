@@ -1279,6 +1279,190 @@ class ApiController
         return $this->success(null, 200, 'تم تعليم جميع الإشعارات كمقروءة');
     }
 
+
+
+    // ============================================================
+    //  BLOG COMMENTS
+    // ============================================================
+
+    /**
+     * GET /api/v1/blog/posts/{slug}/comments
+     */
+    public function listPostComments(Request $request, array $params): Response
+    {
+        $slug = $params['slug'] ?? '';
+        $post = QueryBuilder::table('posts')->where('slug', $slug)->where('published', 1)->first();
+        if (!$post) return $this->error('المقال غير موجود', 404);
+        $post = (array)$post;
+
+        $comments = QueryBuilder::table('blog_comments')
+            ->where('post_id', $post['id'])
+            ->where('status', 'approved')
+            ->orderBy('created_at', 'DESC')
+            ->limit(50)
+            ->get();
+
+        $items = array_map(function($c) {
+            $c = (array)$c;
+            return [
+                'id'        => (string)$c['id'],
+                'name'      => $c['name'],
+                'content'   => $c['content'],
+                'createdAt' => $c['created_at'],
+            ];
+        }, $comments);
+
+        return $this->success($items);
+    }
+
+    /**
+     * POST /api/v1/blog/posts/{slug}/comments
+     */
+    public function addPostComment(Request $request, array $params): Response
+    {
+        $rateLimit = $this->checkRateLimit($request->ip() . '.comment', 5, 5);
+        if ($rateLimit !== null) return $rateLimit;
+
+        $slug = $params['slug'] ?? '';
+        $post = QueryBuilder::table('posts')->where('slug', $slug)->where('published', 1)->first();
+        if (!$post) return $this->error('المقال غير موجود', 404);
+        $post = (array)$post;
+
+        $user = $this->getAuthUser($request);
+        $data = $request->json();
+
+        $name = trim($data['name'] ?? '');
+        $email = trim(strtolower($data['email'] ?? ''));
+        $content = trim($data['content'] ?? '');
+
+        if (mb_strlen($name) < 2) return $this->error('الاسم مطلوب', 422);
+        if (!filter_var($email, FILTER_VALIDATE_EMAIL)) return $this->error('بريد غير صالح', 422);
+        if (mb_strlen($content) < 3) return $this->error('التعليق قصير جداً', 422);
+
+        $id = QueryBuilder::table('blog_comments')->insert([
+            'post_id'    => $post['id'],
+            'user_id'    => $user ? $user['id'] : null,
+            'name'       => $name,
+            'email'      => $email,
+            'content'    => $content,
+            'status'     => 'approved',
+            'created_at' => date('Y-m-d H:i:s'),
+        ]);
+
+        return $this->success([
+            'id'        => (string)$id,
+            'name'      => $name,
+            'content'   => $content,
+            'createdAt' => date('Y-m-d H:i:s'),
+        ], 201, 'تم إضافة تعليقك بنجاح');
+    }
+
+    // ============================================================
+    //  TEMPLATE RATINGS
+    // ============================================================
+
+    /**
+     * GET /api/v1/templates/{slug}/ratings
+     */
+    public function listTemplateRatings(Request $request, array $params): Response
+    {
+        $slug = $params['slug'] ?? '';
+        $template = QueryBuilder::table('templates')->where('slug', $slug)->where('status', 'active')->first();
+        if (!$template) return $this->error('القالب غير موجود', 404);
+
+        $ratings = QueryBuilder::table('template_ratings')
+            ->where('template_id', $template->id)
+            ->where('status', 'approved')
+            ->orderBy('created_at', 'DESC')
+            ->limit(20)
+            ->get();
+
+        $items = array_map(function($r) {
+            $r = (array)$r;
+            return [
+                'id'        => (string)$r['id'],
+                'name'      => $r['name'],
+                'rating'    => (int)$r['rating'],
+                'review'    => $r['review'],
+                'createdAt' => $r['created_at'],
+            ];
+        }, $ratings);
+
+        $avgRating = QueryBuilder::table('template_ratings')
+            ->where('template_id', $template->id)
+            ->where('status', 'approved')
+            ->avg('rating');
+
+        return $this->success([
+            'items'    => $items,
+            'average'  => round((float)$avgRating, 1),
+            'count'    => count($items),
+        ]);
+    }
+
+    /**
+     * POST /api/v1/templates/{slug}/ratings
+     */
+    public function addTemplateRating(Request $request, array $params): Response
+    {
+        $rateLimit = $this->checkRateLimit($request->ip() . '.rating', 3, 5);
+        if ($rateLimit !== null) return $rateLimit;
+
+        $slug = $params['slug'] ?? '';
+        $template = QueryBuilder::table('templates')->where('slug', $slug)->where('status', 'active')->first();
+        if (!$template) return $this->error('القالب غير موجود', 404);
+        $template = (array)$template;
+
+        $user = $this->getAuthUser($request);
+        $data = $request->json();
+
+        $name = trim($data['name'] ?? '');
+        $email = trim(strtolower($data['email'] ?? ''));
+        $rating = (int)($data['rating'] ?? 0);
+        $review = trim($data['review'] ?? '');
+
+        if (mb_strlen($name) < 2) return $this->error('الاسم مطلوب', 422);
+        if (!filter_var($email, FILTER_VALIDATE_EMAIL)) return $this->error('بريد غير صالح', 422);
+        if ($rating < 1 || $rating > 5) return $this->error('التقييم يجب أن يكون 1-5', 422);
+
+        // Check if user already rated
+        if ($user) {
+            $existing = QueryBuilder::table('template_ratings')
+                ->where('template_id', $template['id'])
+                ->where('user_id', $user['id'])
+                ->first();
+            if ($existing) {
+                return $this->error('لقد قمت بتقييم هذا القالب من قبل', 409);
+            }
+        }
+
+        $id = QueryBuilder::table('template_ratings')->insert([
+            'template_id' => $template['id'],
+            'user_id'     => $user ? $user['id'] : null,
+            'name'        => $name,
+            'email'       => $email,
+            'rating'      => $rating,
+            'review'      => $review ?: null,
+            'status'      => 'approved',
+            'created_at'  => date('Y-m-d H:i:s'),
+        ]);
+
+        // Update template average rating
+        $avgRating = QueryBuilder::table('template_ratings')
+            ->where('template_id', $template['id'])
+            ->where('status', 'approved')
+            ->avg('rating');
+        QueryBuilder::table('templates')->where('id', $template['id'])->update([
+            'rating' => round((float)$avgRating, 1),
+        ]);
+
+        return $this->success([
+            'id'     => (string)$id,
+            'rating' => $rating,
+            'review' => $review,
+        ], 201, 'تم إضافة تقييمك بنجاح');
+    }
+
     /**
      * إنشاء إشعار للمستخدم
      */
