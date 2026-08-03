@@ -331,22 +331,19 @@ final class Router
     private function addRoute(string|array $methods, string $uri, mixed $handler): Route
     {
         // تطبيق إعدادات المجموعة الحالية
+        // ملاحظة: group() يدمج prefix/middleware/where مع المجموعة الأم مسبقاً
+        // لذا نستخدم آخر مجموعة فقط (التي تحتوي على كل الإعدادات المدموجة)
         $prefix = '';
         $mw     = [];
         $where  = [];
         $domain = null;
 
         if (!empty($this->groupStack)) {
-            foreach ($this->groupStack as $group) {
-                if (!empty($group['prefix'])) {
-                    $prefix .= '/' . trim($group['prefix'], '/');
-                }
-                $mw = array_merge($mw, $group['middleware'] ?? []);
-                $where = array_merge($where, $group['where'] ?? []);
-                if (!empty($group['domain'])) {
-                    $domain = $group['domain'];
-                }
-            }
+            $current = end($this->groupStack);
+            $prefix = $current['prefix'] ?? '';
+            $mw     = $current['middleware'] ?? [];
+            $where  = $current['where'] ?? [];
+            $domain = $current['domain'] ?? null;
         }
 
         // دمج prefix مع URI
@@ -1030,7 +1027,7 @@ final class Router
           . 'code{background:#f4f4f4;padding:2px 6px;border-radius:3px;color:#c0392b;}'
           . 'a{display:inline-block;margin-top:1.5rem;color:#3498db;text-decoration:none;padding:0.5rem 1rem;'
           . 'border:1px solid #3498db;border-radius:4px;}a:hover{background:#3498db;color:#fff;}'
-          . '</style></head><body><div class="container>'
+          . '</style></head><body><div class="container">'
           . '<h1>404</h1>'
           . '<p>الصفحة المطلوبة غير موجودة.</p>'
           . '<p><code>' . $method . '</code> <code>' . $path . '</code></p>'

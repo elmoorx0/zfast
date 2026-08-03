@@ -1,80 +1,45 @@
-# ZFast Framework - .gitignore
-
-# === Environment ===
+# Environment & secrets
 .env
-.env.local
-.env.production
-.env.development
+.env.*.local
+.db_pass
+*.pem
+*.key
 
-# === Composer ===
+# Storage (logs, cache, uploads)
+storage/logs/*
+storage/cache/*
+storage/uploads/*
+storage/framework/*
+!storage/logs/.gitkeep
+!storage/cache/.gitkeep
+!storage/uploads/.gitkeep
+
+# Temporary files
+*.tmp
+*.bak
+*.swp
+*.log
+.DS_Store
+Thumbs.db
+
+# IDE
+.idea/
+.vscode/
+*.code-workspace
+
+# Composer
 vendor/
 composer.lock
 
-# === Storage (runtime data) ===
-storage/cache/*
-!storage/cache/.gitkeep
-!storage/cache/.gitignore
-storage/logs/*
-!storage/logs/.gitkeep
-!storage/logs/.gitignore
-storage/framework/*
-!storage/framework/.gitkeep
-storage/sessions/*
-!storage/sessions/.gitkeep
-storage/queue/*
-!storage/queue/.gitkeep
-storage/backups/*
-!storage/backups/.gitkeep
-storage/views/*
-!storage/views/.gitkeep
+# Build artifacts
+build/
+dist/
 
-# === Compiled cache ===
-*.cache
-*.tmp
-
-# === IDE ===
-.idea/
-.vscode/
-*.swp
-*.swo
-*~
-.netbeans
-.netbeansnbproject
-.settings/
-.project
-.buildpath
-
-# === OS ===
-.DS_Store
-Thumbs.db
-desktop.ini
-
-# === Logs ===
-*.log
-!storage/logs/.gitignore
-
-# === Debug ===
-debug.log
-error.log
-
-# === Test coverage ===
-coverage/
-.coverage
-phpunit.xml
-.phpunit.result.cache
-
-# === Build artifacts ===
-build/manifest.json
-public/manifest.json
-*.zip
+# Backups
+*.sql
 *.tar.gz
-*.tgz
+*.zip
 
-# === Node (if used for assets) ===
-node_modules/
-npm-debug.log
-yarn-error.log
-
-# === Temporary files ===
-tmp/
-temp/
+# Keep these
+!.env.example
+!.htaccess
