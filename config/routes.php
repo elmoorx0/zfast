@@ -10,6 +10,7 @@ use ZFast\System\Routing\Router;
 use App\Modules\Home\Controllers\HomeController;
 use App\Modules\Home\Controllers\DocsController;
 use App\Modules\Api\Controllers\ApiController;
+use App\Modules\Api\Controllers\AdminApiController;
 
 /** @var Router $router */
 
@@ -70,6 +71,37 @@ $router->group(['prefix' => 'api'], function (Router $router) {
 
         // Coupons
         $router->get('/coupons/{code}/validate', [ApiController::class, 'validateCoupon'])->name('api.v1.coupons.validate');
+
+
+        // Admin endpoints (require admin role)
+        $router->group(['prefix' => 'admin'], function (Router $router) {
+            // Dashboard stats
+            $router->get('/stats', [AdminApiController::class, 'stats'])->name('api.v1.admin.stats');
+
+            // Users
+            $router->get('/users', [AdminApiController::class, 'listUsers'])->name('api.v1.admin.users.list');
+            $router->patch('/users/{id}', [AdminApiController::class, 'updateUser'])->name('api.v1.admin.users.update');
+            $router->delete('/users/{id}', [AdminApiController::class, 'deleteUser'])->name('api.v1.admin.users.delete');
+
+            // Templates
+            $router->get('/templates', [AdminApiController::class, 'listTemplatesAdmin'])->name('api.v1.admin.templates.list');
+            $router->post('/templates', [AdminApiController::class, 'createTemplate'])->name('api.v1.admin.templates.create');
+            $router->put('/templates/{id}', [AdminApiController::class, 'updateTemplate'])->name('api.v1.admin.templates.update');
+            $router->delete('/templates/{id}', [AdminApiController::class, 'deleteTemplate'])->name('api.v1.admin.templates.delete');
+
+            // Orders
+            $router->get('/orders', [AdminApiController::class, 'listOrders'])->name('api.v1.admin.orders.list');
+            $router->patch('/orders/{id}/status', [AdminApiController::class, 'updateOrderStatus'])->name('api.v1.admin.orders.status');
+
+            // Contact Messages
+            $router->get('/contact-messages', [AdminApiController::class, 'listContactMessages'])->name('api.v1.admin.messages.list');
+            $router->patch('/contact-messages/{id}/status', [AdminApiController::class, 'updateMessageStatus'])->name('api.v1.admin.messages.status');
+            $router->delete('/contact-messages/{id}', [AdminApiController::class, 'deleteContactMessage'])->name('api.v1.admin.messages.delete');
+
+            // Subscriptions
+            $router->get('/subscriptions', [AdminApiController::class, 'listSubscriptions'])->name('api.v1.admin.subs.list');
+            $router->patch('/subscriptions/{id}/status', [AdminApiController::class, 'updateSubscriptionStatus'])->name('api.v1.admin.subs.status');
+        });
 
         // Posts (blog)
         $router->get('/posts', [ApiController::class, 'listPosts'])->name('api.v1.posts.list');

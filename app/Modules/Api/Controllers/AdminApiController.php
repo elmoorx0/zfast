@@ -1,0 +1,594 @@
+<?php
+/**
+ * AdminApiController - Administrative API endpoints
+ *
+ * All endpoints require admin role JWT authentication
+ *
+ * @package App\Modules\Api\Controllers
+ */
+
+namespace App\Modules\Api\Controllers;
+
+use ZFast\System\Http\Request;
+use ZFast\System\Http\Response;
+use ZFast\System\Database\QueryBuilder;
+use ZFast\System\Auth\Jwt;
+
+class AdminApiController
+{
+    private function success(mixed $data, int $status = 200, string $message = 'OK'): Response
+    {
+        return Response::json([
+            'success' => true,
+            'message' => $message,
+            'data'    => $data,
+        ], $status);
+    }
+
+    private function error(string $message, int $status = 400, array $errors = []): Response
+    {
+        return Response::json([
+            'success' => false,
+            'message' => $message,
+            'errors'  => $errors,
+        ], $status);
+    }
+
+    private function requireAdmin(Request $request): ?Response
+    {
+        $authHeader = $request->header('Authorization') ?? '';
+        if (!preg_match('/Bearer\s+(.+)/i', $authHeader, $matches)) {
+            return $this->error('غير مصرح. يجب تسجيل الدخول.', 401);
+        }
+
+        $token = trim($matches[1]);
+        $payload = Jwt::decode($token);
+
+        if ($payload === null) {
+            return $this->error('جلسة غير صالحة', 401);
+        }
+
+        $userId = $payload['user_id'] ?? null;
+        $user = QueryBuilder::table('users')->where('id', $userId)->where('active', 1)->first();
+
+        if (!$user) {
+            return $this->error('المستخدم غير موجود', 401);
+        }
+
+        if ($user['role'] !== 'admin') {
+            return $this->error('صلاحيات غير كافية. مطلوب صلاحية مدير.', 403);
+        }
+
+        return null;
+    }
+
+    // ============================================================
+    //  DASHBOARD STATS
+    // ============================================================
+
+    /**
+     * GET /api/v1/admin/stats
+     */
+    public function stats(Request $request, array $params): Response
+    {
+        $authError = $this->requireAdmin($request);
+        if ($authError !== null) return $authError;
+
+        $totalUsers = QueryBuilder::table('users')->count();
+        $totalOrders = QueryBuilder::table('orders')->count();
+        $totalTemplates = QueryBuilder::table('templates')->count();
+        $totalSubscriptions = QueryBuilder::table('subscriptions')->count();
+        $activeSubscriptions = QueryBuilder::table('subscriptions')->where('status', 'active')->count();
+        $pendingOrders = QueryBuilder::table('orders')->where('status', 'pending')->count();
+        $totalRevenue = QueryBuilder::table('orders')
+            ->whereIn('status', ['paid', 'delivered', 'completed'])
+            ->sum('total') ?? 0;
+        $contactMessages = QueryBuilder::table('contact_messages')->count();
+        $newMessages = QueryBuilder::table('contact_messages')->where('status', 'new')->count();
+
+        // New users this month
+        $newUsersThisMonth = QueryBuilder::table('users')
+            ->where('created_at', '>=', date('Y-m-01 00:00:00'))
+            ->count();
+
+        // Revenue this month
+        $revenueThisMonth = QueryBuilder::table('orders')
+            ->whereIn('status', ['paid', 'delivered', 'completed'])
+            ->where('created_at', '>=', date('Y-m-01 00:00:00'))
+            ->sum('total') ?? 0;
+
+        // Revenue last month (for growth calculation)
+        $revenueLastMonth = QueryBuilder::table('orders')
+            ->whereIn('status', ['paid', 'delivered', 'completed'])
+            ->where('created_at', '>=', date('Y-m-01 00:00:00', strtotime('-1 month')))
+            ->where('created_at', '<', date('Y-m-01 00:00:00'))
+            ->sum('total') ?? 0;
+
+        $revenueGrowth = $revenueLastMonth > 0
+            ? round((($revenueThisMonth - $revenueLastMonth) / $revenueLastMonth) * 100, 1)
+            : 100;
+
+        // Users growth
+        $newUsersLastMonth = QueryBuilder::table('users')
+            ->where('created_at', '>=', date('Y-m-01 00:00:00', strtotime('-1 month')))
+            ->where('created_at', '<', date('Y-m-01 00:00:00'))
+            ->count();
+
+        $usersGrowth = $newUsersLastMonth > 0
+            ? round((($newUsersThisMonth - $newUsersLastMonth) / $newUsersLastMonth) * 100, 1)
+            : 100;
+
+        return $this->success([
+            'totalUsers'           => $totalUsers,
+            'totalOrders'          => $totalOrders,
+            'totalTemplates'       => $totalTemplates,
+            'totalSubscriptions'   => $totalSubscriptions,
+            'totalRevenue'         => (float)$totalRevenue,
+            'activeSubscriptions'  => $activeSubscriptions,
+            'pendingOrders'        => $pendingOrders,
+            'contactMessages'      => $contactMessages,
+            'newMessages'          => $newMessages,
+            'newUsersThisMonth'    => $newUsersThisMonth,
+            'revenueThisMonth'     => (float)$revenueThisMonth,
+            'revenueGrowth'        => $revenueGrowth,
+            'usersGrowth'          => $usersGrowth,
+        ]);
+    }
+
+    // ============================================================
+    //  USERS MANAGEMENT
+    // ============================================================
+
+    /**
+     * GET /api/v1/admin/users?page=1&limit=20&q=search
+     */
+    public function listUsers(Request $request, array $params): Response
+    {
+        $authError = $this->requireAdmin($request);
+        if ($authError !== null) return $authError;
+
+        $page = max(1, (int)($request->query('page', 1)));
+        $limit = min(100, max(1, (int)($request->query('limit', 20))));
+        $search = $request->query('q');
+
+        $qb = QueryBuilder::table('users')
+            ->select('id', 'name', 'email', 'phone', 'city', 'role', 'status', 'active', 'created_at', 'last_login_at');
+
+        if ($search) {
+            $qb->where(function($q) use ($search) {
+                $q->where('name', 'LIKE', "%{$search}%")
+                  ->orWhere('email', 'LIKE', "%{$search}%")
+                  ->orWhere('phone', 'LIKE', "%{$search}%");
+            });
+        }
+
+        $total = (clone $qb)->count();
+        $users = $qb->orderBy('created_at', 'DESC')
+            ->forPage($page, $limit)
+            ->get();
+
+        // Enrich with orders count and total spent
+        $items = [];
+        foreach ($users as $userObj) {
+            $u = (array)$userObj;
+            $u['ordersCount'] = QueryBuilder::table('orders')->where('user_id', $u['id'])->count();
+            $u['totalSpent'] = (float)(QueryBuilder::table('orders')
+                ->where('user_id', $u['id'])
+                ->whereIn('status', ['paid', 'delivered', 'completed'])
+                ->sum('total') ?? 0);
+            $u['subscriptionsCount'] = QueryBuilder::table('subscriptions')->where('user_id', $u['id'])->count();
+            $items[] = $u;
+        }
+
+        return $this->success([
+            'items'      => $items,
+            'pagination' => [
+                'current_page' => $page,
+                'per_page'     => $limit,
+                'total'        => $total,
+                'last_page'    => max(1, (int)ceil($total / $limit)),
+            ],
+        ]);
+    }
+
+    /**
+     * PATCH /api/v1/admin/users/{id}
+     */
+    public function updateUser(Request $request, array $params): Response
+    {
+        $authError = $this->requireAdmin($request);
+        if ($authError !== null) return $authError;
+
+        $id = (int)($params['id'] ?? 0);
+        $user = QueryBuilder::table('users')->where('id', $id)->first();
+        if (!$user) {
+            return $this->error('المستخدم غير موجود', 404);
+        }
+        $user = (array)$user;
+
+        $data = $request->json();
+        $update = [];
+
+        if (isset($data['name'])) $update['name'] = trim($data['name']);
+        if (isset($data['email'])) {
+            if (!filter_var($data['email'], FILTER_VALIDATE_EMAIL)) {
+                return $this->error('بريد غير صالح', 422);
+            }
+            $update['email'] = trim(strtolower($data['email']));
+        }
+        if (isset($data['phone'])) $update['phone'] = trim($data['phone']);
+        if (isset($data['city'])) $update['city'] = trim($data['city']);
+        if (isset($data['role']) && in_array($data['role'], ['user', 'admin'])) {
+            $update['role'] = $data['role'];
+        }
+        if (isset($data['status']) && in_array($data['status'], ['active', 'suspended', 'banned'])) {
+            $update['status'] = $data['status'];
+            $update['active'] = $data['status'] === 'active' ? 1 : 0;
+        }
+
+        if (empty($update)) {
+            return $this->error('لا توجد بيانات للتحديث', 422);
+        }
+
+        QueryBuilder::table('users')->where('id', $id)->update($update);
+        $updated = QueryBuilder::table('users')->where('id', $id)->first();
+
+        return $this->success((array)$updated, 200, 'تم تحديث المستخدم');
+    }
+
+    /**
+     * DELETE /api/v1/admin/users/{id}
+     */
+    public function deleteUser(Request $request, array $params): Response
+    {
+        $authError = $this->requireAdmin($request);
+        if ($authError !== null) return $authError;
+
+        $id = (int)($params['id'] ?? 0);
+
+        // Prevent self-deletion
+        $authHeader = $request->header('Authorization') ?? '';
+        if (preg_match('/Bearer\s+(.+)/i', $authHeader, $matches)) {
+            $payload = Jwt::decode(trim($matches[1]));
+            if ($payload && $payload['user_id'] == $id) {
+                return $this->error('لا يمكنك حذف حسابك الخاص', 422);
+            }
+        }
+
+        QueryBuilder::table('users')->where('id', $id)->delete();
+        return $this->success(null, 200, 'تم حذف المستخدم');
+    }
+
+    // ============================================================
+    //  TEMPLATES MANAGEMENT
+    // ============================================================
+
+    /**
+     * GET /api/v1/admin/templates?page=1&limit=20
+     */
+    public function listTemplatesAdmin(Request $request, array $params): Response
+    {
+        $authError = $this->requireAdmin($request);
+        if ($authError !== null) return $authError;
+
+        $page = max(1, (int)($request->query('page', 1)));
+        $limit = min(100, max(1, (int)($request->query('limit', 20))));
+
+        $qb = QueryBuilder::table('templates');
+        $total = (clone $qb)->count();
+        $templates = $qb->orderBy('created_at', 'DESC')->forPage($page, $limit)->get();
+
+        return $this->success([
+            'items'      => $templates,
+            'pagination' => [
+                'current_page' => $page,
+                'per_page'     => $limit,
+                'total'        => $total,
+                'last_page'    => max(1, (int)ceil($total / $limit)),
+            ],
+        ]);
+    }
+
+    /**
+     * POST /api/v1/admin/templates
+     */
+    public function createTemplate(Request $request, array $params): Response
+    {
+        $authError = $this->requireAdmin($request);
+        if ($authError !== null) return $authError;
+
+        $data = $request->json();
+
+        // Validation
+        if (empty($data['name']) || empty($data['slug'])) {
+            return $this->error('الاسم والـ slug مطلوبان', 422);
+        }
+
+        // Check slug uniqueness
+        $existing = QueryBuilder::table('templates')->where('slug', $data['slug'])->first();
+        if ($existing) {
+            return $this->error('الـ slug مستخدم بالفعل', 409);
+        }
+
+        $id = QueryBuilder::table('templates')->insert([
+            'slug'         => $data['slug'],
+            'name'         => $data['name'],
+            'type'         => $data['type'] ?? 'frontend',
+            'type_label'   => $data['typeLabel'] ?? $data['type_label'] ?? 'فرونت اند',
+            'lang'         => $data['lang'] ?? '',
+            'description'  => $data['description'] ?? $data['desc'] ?? null,
+            'long_desc'    => $data['longDesc'] ?? $data['long_desc'] ?? null,
+            'price'        => (float)($data['price'] ?? 0),
+            'old_price'    => isset($data['oldPrice']) ? (float)$data['oldPrice'] : null,
+            'egp_price'    => (float)($data['egpPrice'] ?? $data['egp_price'] ?? 0),
+            'egp_old_price'=> isset($data['egpOldPrice']) ? (float)$data['egpOldPrice'] : null,
+            'rating'       => (float)($data['rating'] ?? 5.0),
+            'sales'        => (int)($data['sales'] ?? 0),
+            'color'        => $data['color'] ?? '#00f0ff',
+            'features'     => isset($data['features']) ? json_encode($data['features'], JSON_UNESCAPED_UNICODE) : null,
+            'pages'        => (int)($data['pages'] ?? 0),
+            'components'   => (int)($data['components'] ?? 0),
+            'demo_url'     => $data['demoUrl'] ?? $data['demo_url'] ?? '#',
+            'thumbnail'    => $data['thumbnail'] ?? null,
+            'featured'     => (int)($data['featured'] ?? 0),
+            'status'       => $data['status'] ?? 'active',
+            'created_at'   => date('Y-m-d H:i:s'),
+        ]);
+
+        $template = QueryBuilder::table('templates')->where('id', $id)->first();
+        return $this->success($template, 201, 'تم إنشاء القالب بنجاح');
+    }
+
+    /**
+     * PUT /api/v1/admin/templates/{id}
+     */
+    public function updateTemplate(Request $request, array $params): Response
+    {
+        $authError = $this->requireAdmin($request);
+        if ($authError !== null) return $authError;
+
+        $id = (int)($params['id'] ?? 0);
+        $template = QueryBuilder::table('templates')->where('id', $id)->first();
+        if (!$template) {
+            return $this->error('القالب غير موجود', 404);
+        }
+        $template = (array)$template;
+
+        $data = $request->json();
+        $update = [];
+
+        $fields = ['slug', 'name', 'type', 'type_label', 'lang', 'description', 'long_desc',
+                   'price', 'old_price', 'egp_price', 'egp_old_price', 'rating', 'sales',
+                   'color', 'pages', 'components', 'demo_url', 'thumbnail', 'featured', 'status'];
+
+        foreach ($fields as $field) {
+            if (isset($data[$field])) $update[$field] = $data[$field];
+        }
+
+        // Handle camelCase aliases
+        if (isset($data['typeLabel'])) $update['type_label'] = $data['typeLabel'];
+        if (isset($data['longDesc'])) $update['long_desc'] = $data['longDesc'];
+        if (isset($data['oldPrice'])) $update['old_price'] = $data['oldPrice'];
+        if (isset($data['egpPrice'])) $update['egp_price'] = $data['egpPrice'];
+        if (isset($data['egpOldPrice'])) $update['egp_old_price'] = $data['egpOldPrice'];
+        if (isset($data['demoUrl'])) $update['demo_url'] = $data['demoUrl'];
+        if (isset($data['desc'])) $update['description'] = $data['desc'];
+        if (isset($data['features'])) $update['features'] = json_encode($data['features'], JSON_UNESCAPED_UNICODE);
+
+        if (empty($update)) {
+            return $this->error('لا توجد بيانات للتحديث', 422);
+        }
+
+        QueryBuilder::table('templates')->where('id', $id)->update($update);
+        $updated = QueryBuilder::table('templates')->where('id', $id)->first();
+        return $this->success($updated, 200, 'تم تحديث القالب');
+    }
+
+    /**
+     * DELETE /api/v1/admin/templates/{id}
+     */
+    public function deleteTemplate(Request $request, array $params): Response
+    {
+        $authError = $this->requireAdmin($request);
+        if ($authError !== null) return $authError;
+
+        $id = (int)($params['id'] ?? 0);
+        QueryBuilder::table('templates')->where('id', $id)->delete();
+        return $this->success(null, 200, 'تم حذف القالب');
+    }
+
+    // ============================================================
+    //  ORDERS MANAGEMENT
+    // ============================================================
+
+    /**
+     * GET /api/v1/admin/orders?page=1&limit=20&status=pending
+     */
+    public function listOrders(Request $request, array $params): Response
+    {
+        $authError = $this->requireAdmin($request);
+        if ($authError !== null) return $authError;
+
+        $page = max(1, (int)($request->query('page', 1)));
+        $limit = min(100, max(1, (int)($request->query('limit', 20))));
+        $status = $request->query('status');
+
+        $qb = QueryBuilder::table('orders');
+        if ($status && in_array($status, ['pending', 'paid', 'delivered', 'completed', 'cancelled'])) {
+            $qb->where('status', $status);
+        }
+
+        $total = (clone $qb)->count();
+        $orders = $qb->orderBy('created_at', 'DESC')->forPage($page, $limit)->get();
+
+        return $this->success([
+            'items'      => $orders,
+            'pagination' => [
+                'current_page' => $page,
+                'per_page'     => $limit,
+                'total'        => $total,
+                'last_page'    => max(1, (int)ceil($total / $limit)),
+            ],
+        ]);
+    }
+
+    /**
+     * PATCH /api/v1/admin/orders/{id}/status
+     */
+    public function updateOrderStatus(Request $request, array $params): Response
+    {
+        $authError = $this->requireAdmin($request);
+        if ($authError !== null) return $authError;
+
+        $orderId = $params['id'] ?? '';
+        $data = $request->json();
+        $status = $data['status'] ?? '';
+
+        if (!in_array($status, ['pending', 'paid', 'delivered', 'completed', 'cancelled'])) {
+            return $this->error('حالة غير صالحة', 422);
+        }
+
+        $order = QueryBuilder::table('orders')->where('id', $orderId)->first();
+        if (!$order) {
+            return $this->error('الطلب غير موجود', 404);
+        }
+        $order = (array)$order;
+
+        QueryBuilder::table('orders')->where('id', $orderId)->update([
+            'status' => $status,
+        ]);
+
+        $updated = QueryBuilder::table('orders')->where('id', $orderId)->first();
+        return $this->success($updated, 200, 'تم تحديث حالة الطلب');
+    }
+
+    // ============================================================
+    //  CONTACT MESSAGES
+    // ============================================================
+
+    /**
+     * GET /api/v1/admin/contact-messages?page=1&limit=20
+     */
+    public function listContactMessages(Request $request, array $params): Response
+    {
+        $authError = $this->requireAdmin($request);
+        if ($authError !== null) return $authError;
+
+        $page = max(1, (int)($request->query('page', 1)));
+        $limit = min(100, max(1, (int)($request->query('limit', 20))));
+
+        $qb = QueryBuilder::table('contact_messages');
+        $total = (clone $qb)->count();
+        $messages = $qb->orderBy('created_at', 'DESC')->forPage($page, $limit)->get();
+
+        return $this->success([
+            'items'      => $messages,
+            'pagination' => [
+                'current_page' => $page,
+                'per_page'     => $limit,
+                'total'        => $total,
+                'last_page'    => max(1, (int)ceil($total / $limit)),
+            ],
+        ]);
+    }
+
+    /**
+     * PATCH /api/v1/admin/contact-messages/{id}/status
+     */
+    public function updateMessageStatus(Request $request, array $params): Response
+    {
+        $authError = $this->requireAdmin($request);
+        if ($authError !== null) return $authError;
+
+        $id = (int)($params['id'] ?? 0);
+        $data = $request->json();
+        $status = $data['status'] ?? '';
+
+        if (!in_array($status, ['new', 'read', 'replied', 'archived'])) {
+            return $this->error('حالة غير صالحة', 422);
+        }
+
+        $message = QueryBuilder::table('contact_messages')->where('id', $id)->first();
+        if (!$message) {
+            return $this->error('الرسالة غير موجودة', 404);
+        }
+        $message = (array)$message;
+
+        QueryBuilder::table('contact_messages')->where('id', $id)->update(['status' => $status]);
+        $updated = QueryBuilder::table('contact_messages')->where('id', $id)->first();
+        return $this->success($updated, 200, 'تم تحديث حالة الرسالة');
+    }
+
+    /**
+     * DELETE /api/v1/admin/contact-messages/{id}
+     */
+    public function deleteContactMessage(Request $request, array $params): Response
+    {
+        $authError = $this->requireAdmin($request);
+        if ($authError !== null) return $authError;
+
+        $id = (int)($params['id'] ?? 0);
+        QueryBuilder::table('contact_messages')->where('id', $id)->delete();
+        return $this->success(null, 200, 'تم حذف الرسالة');
+    }
+
+    // ============================================================
+    //  SUBSCRIPTIONS MANAGEMENT
+    // ============================================================
+
+    /**
+     * GET /api/v1/admin/subscriptions?page=1&limit=20
+     */
+    public function listSubscriptions(Request $request, array $params): Response
+    {
+        $authError = $this->requireAdmin($request);
+        if ($authError !== null) return $authError;
+
+        $page = max(1, (int)($request->query('page', 1)));
+        $limit = min(100, max(1, (int)($request->query('limit', 20))));
+
+        $qb = QueryBuilder::table('subscriptions')
+            ->select('subscriptions.*', 'users.name as user_name', 'users.email as user_email')
+            ->join('users', 'users.id', '=', 'subscriptions.user_id');
+
+        $total = QueryBuilder::table('subscriptions')->count();
+        $subs = $qb->orderBy('subscriptions.created_at', 'DESC')->forPage($page, $limit)->get();
+
+        return $this->success([
+            'items'      => $subs,
+            'pagination' => [
+                'current_page' => $page,
+                'per_page'     => $limit,
+                'total'        => $total,
+                'last_page'    => max(1, (int)ceil($total / $limit)),
+            ],
+        ]);
+    }
+
+    /**
+     * PATCH /api/v1/admin/subscriptions/{id}/status
+     */
+    public function updateSubscriptionStatus(Request $request, array $params): Response
+    {
+        $authError = $this->requireAdmin($request);
+        if ($authError !== null) return $authError;
+
+        $id = $params['id'] ?? '';
+        $data = $request->json();
+        $status = $data['status'] ?? '';
+
+        if (!in_array($status, ['active', 'cancelled', 'expired', 'paused'])) {
+            return $this->error('حالة غير صالحة', 422);
+        }
+
+        $sub = QueryBuilder::table('subscriptions')->where('id', $id)->first();
+        if (!$sub) {
+            return $this->error('الاشتراك غير موجود', 404);
+        }
+        $sub = (array)$sub;
+
+        QueryBuilder::table('subscriptions')->where('id', $id)->update(['status' => $status]);
+        $updated = QueryBuilder::table('subscriptions')->where('id', $id)->first();
+        return $this->success($updated, 200, 'تم تحديث حالة الاشتراك');
+    }
+}
