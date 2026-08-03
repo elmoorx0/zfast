@@ -1,6 +1,16 @@
 <?php
 /**
- * ApiController - مثال شامل لـ RESTful API مع JWT authentication
+ * ApiController - Comprehensive RESTful API for ELMOORX Platform
+ *
+ * Endpoints:
+ *  Auth:        /api/v1/auth/{register,login,logout,me,refresh,forgot-password,reset-password}
+ *  User:        /api/v1/me, /api/v1/me/{update,change-password,stats,orders,subscriptions}
+ *  Templates:   /api/v1/templates, /api/v1/templates/{slug}, /api/v1/templates/featured
+ *  Orders:      /api/v1/orders, /api/v1/orders/{id}, /api/v1/orders/guest
+ *  Subscriptions: /api/v1/subscriptions, /api/v1/subscriptions/{id}/cancel
+ *  Coupons:     /api/v1/coupons/{code}/validate
+ *  Posts/Blog:  /api/v1/posts, /api/v1/posts/{id}
+ *  Public:      /api/v1/health, /api/v1/site-info
  *
  * @package App\Modules\Api\Controllers
  */
@@ -14,15 +24,14 @@ use ZFast\System\Database\QueryBuilder;
 use ZFast\System\Database\Connection;
 use ZFast\System\Security\Sanitizer;
 use ZFast\System\Security\Hash;
-use ZFast\System\Validation\Validator;
-use ZFast\System\Support\Str;
 use ZFast\System\Auth\Jwt;
 
 class ApiController
 {
-    /**
-     * Helper: استجابة JSON موحدة
-     */
+    // ============================================================
+    //  Helpers
+    // ============================================================
+
     private function success(mixed $data, int $status = 200, string $message = 'OK'): Response
     {
         return Response::json([
@@ -42,48 +51,431 @@ class ApiController
     }
 
     /**
-     * Helper: التحقق من Rate Limiting
+     * Get authenticated user from JWT token
      */
-    private function checkRateLimit(string $identifier, int $maxRequests = 60, int $perMinutes = 1): ?Response
+    private function getAuthUser(Request $request): ?array
     {
-        $cache = cache();
-        $key   = "ratelimit.{$identifier}." . date('YmdHi');
-
-        $count = (int)$cache->get($key, 0);
-
-        if ($count >= $maxRequests) {
-            return $this->error('تجاوز حد الطلبات المسموح. حاول لاحقاً.', 429, [
-                'retry_after_seconds' => 60,
-            ]);
+        $authHeader = $request->header('Authorization') ?? '';
+        if (!preg_match('/Bearer\s+(.+)/i', $authHeader, $matches)) {
+            return null;
         }
 
-        $cache->put($key, $count + 1, $perMinutes * 60);
+        $token = trim($matches[1]);
+        $payload = Jwt::decode($token);
 
+        if ($payload === null) {
+            return null;
+        }
+
+        $userId = $payload['user_id'] ?? null;
+        if (!$userId) {
+            return null;
+        }
+
+        $user = QueryBuilder::table('users')->where('id', $userId)->where('active', 1)->first();
+        if (!$user) {
+            return null;
+        }
+
+        return (array)$user;
+    }
+
+    private function requireAuth(Request $request): ?Response
+    {
+        $user = $this->getAuthUser($request);
+        if ($user === null) {
+            return $this->error('غير مصرح. يجب تسجيل الدخول.', 401);
+        }
         return null;
     }
 
-    /**
-     * GET /api/v1/posts
-     * عرض قائمة المنشورات مع pagination
-     */
-    public function listPosts(Request $request, array $params): Response
+    private function checkRateLimit(string $identifier, int $maxRequests = 60, int $perMinutes = 1): ?Response
     {
-        $rateLimit = $this->checkRateLimit($request->ip() . '.posts.list', 60, 1);
+        // Simple rate limit using static cache
+        static $counts = [];
+        $key = $identifier . date('YmdHi');
+        if (!isset($counts[$key])) {
+            $counts[$key] = 0;
+        }
+        $counts[$key]++;
+
+        if ($counts[$key] > $maxRequests) {
+            return $this->error('تجاوز حد الطلبات المسموح.', 429, [
+                'retry_after_seconds' => 60,
+            ]);
+        }
+        return null;
+    }
+
+    private function generateUuid(): string
+    {
+        $data = random_bytes(16);
+        $data[6] = chr(ord($data[6]) & 0x0f | 0x40);
+        $data[8] = chr(ord($data[8]) & 0x3f | 0x80);
+        return vsprintf('%s%s-%s-%s-%s-%s%s%s', str_split(bin2hex($data), 4));
+    }
+
+    private function parseFeatures(?string $features): array
+    {
+        if (!$features) return [];
+        $decoded = json_decode($features, true);
+        return is_array($decoded) ? $decoded : [];
+    }
+
+    // ============================================================
+    //  AUTH ENDPOINTS
+    // ============================================================
+
+    /**
+     * POST /api/v1/auth/register
+     */
+    public function register(Request $request, array $params): Response
+    {
+        $rateLimit = $this->checkRateLimit($request->ip() . '.register', 5, 1);
         if ($rateLimit !== null) return $rateLimit;
 
-        $page    = Sanitizer::int($request->query('page', 1), 1, 10000);
-        $perPage = Sanitizer::int($request->query('per_page', 15), 1, 100);
+        $data = $request->json();
 
-        $qb = QueryBuilder::table('posts')
-            ->select('id', 'title', 'slug', 'views', 'created_at')
-            ->where('published', 1)
-            ->latest();
+        // Validate
+        $name = trim($data['name'] ?? '');
+        $email = trim(strtolower($data['email'] ?? ''));
+        $password = $data['password'] ?? '';
+        $phone = trim($data['phone'] ?? '');
+        $city = trim($data['city'] ?? '');
 
-        $total = QueryBuilder::table('posts')->where('published', 1)->count();
-        $posts = $qb->forPage($page, $perPage)->get();
+        if (mb_strlen($name) < 2) {
+            return $this->error('الاسم يجب أن يكون حرفين على الأقل', 422, ['name' => 'الاسم قصير جداً']);
+        }
+        if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
+            return $this->error('البريد الإلكتروني غير صالح', 422, ['email' => 'بريد غير صالح']);
+        }
+        if (strlen($password) < 6) {
+            return $this->error('كلمة المرور يجب أن تكون 6 أحرف على الأقل', 422, ['password' => 'كلمة المرور قصيرة']);
+        }
+
+        // Check if email exists
+        $existing = QueryBuilder::table('users')->where('email', $email)->first();
+        if ($existing) {
+            return $this->error('البريد الإلكتروني مستخدم بالفعل', 409, ['email' => 'مستخدم بالفعل']);
+        }
+
+        // Create user
+        $userId = QueryBuilder::table('users')->insert([
+            'name'       => $name,
+            'email'      => $email,
+            'password'   => password_hash($password, PASSWORD_BCRYPT),
+            'phone'      => $phone ?: null,
+            'city'       => $city ?: null,
+            'role'       => 'user',
+            'status'     => 'active',
+            'active'     => 1,
+            'created_at' => date('Y-m-d H:i:s'),
+        ]);
+
+        // Generate JWT
+        $token = Jwt::encode([
+            'user_id' => $userId,
+            'email'   => $email,
+            'role'    => 'user',
+            'name'    => $name,
+        ], 86400 * 7); // 7 days
+
+        // Update last login
+        QueryBuilder::table('users')->where('id', $userId)->update([
+            'last_login_at' => date('Y-m-d H:i:s'),
+            'last_login'    => date('Y-m-d H:i:s'),
+        ]);
+
+        $user = QueryBuilder::table('users')->where('id', $userId)->first();
 
         return $this->success([
-            'items'      => $posts,
+            'token'      => $token,
+            'token_type' => 'Bearer',
+            'expires_in' => 86400 * 7,
+            'user'       => $this->formatUser((array)$user),
+        ], 201, 'تم إنشاء الحساب بنجاح');
+    }
+
+    /**
+     * POST /api/v1/auth/login
+     */
+    public function login(Request $request, array $params): Response
+    {
+        $rateLimit = $this->checkRateLimit($request->ip() . '.login', 10, 1);
+        if ($rateLimit !== null) return $rateLimit;
+
+        $data = $request->json();
+        $email = trim(strtolower($data['email'] ?? ''));
+        $password = $data['password'] ?? '';
+
+        if (!$email || !$password) {
+            return $this->error('البريد وكلمة المرور مطلوبان', 422);
+        }
+
+        $user = QueryBuilder::table('users')->where('email', $email)->first();
+        if (!$user || !password_verify($password, $user['password'])) {
+            return $this->error('بيانات غير صالحة', 401, ['password' => 'بيانات الدخول غير صحيحة']);
+        }
+
+        if ($user['active'] != 1 || $user['status'] === 'banned') {
+            return $this->error('الحساب موقوف. تواصل مع الدعم.', 403);
+        }
+
+        // Generate JWT
+        $token = Jwt::encode([
+            'user_id' => $user['id'],
+            'email'   => $user['email'],
+            'role'    => $user['role'],
+            'name'    => $user['name'],
+        ], 86400 * 7);
+
+        QueryBuilder::table('users')->where('id', $user['id'])->update([
+            'last_login_at' => date('Y-m-d H:i:s'),
+            'last_login'    => date('Y-m-d H:i:s'),
+        ]);
+
+        return $this->success([
+            'token'      => $token,
+            'token_type' => 'Bearer',
+            'expires_in' => 86400 * 7,
+            'user'       => $this->formatUser((array)$user),
+        ], 200, 'تم تسجيل الدخول بنجاح');
+    }
+
+    /**
+     * POST /api/v1/auth/logout
+     */
+    public function logout(Request $request, array $params): Response
+    {
+        // JWT is stateless — client just discards the token
+        return $this->success(null, 200, 'تم تسجيل الخروج بنجاح');
+    }
+
+    /**
+     * GET /api/v1/auth/me
+     */
+    public function me(Request $request, array $params): Response
+    {
+        $authError = $this->requireAuth($request);
+        if ($authError !== null) return $authError;
+
+        $user = $this->getAuthUser($request);
+        return $this->success($this->formatUser($user), 200, 'OK');
+    }
+
+    /**
+     * POST /api/v1/auth/refresh
+     */
+    public function refresh(Request $request, array $params): Response
+    {
+        $user = $this->getAuthUser($request);
+        if ($user === null) {
+            return $this->error('غير مصرح', 401);
+        }
+
+        $token = Jwt::encode([
+            'user_id' => $user['id'],
+            'email'   => $user['email'],
+            'role'    => $user['role'],
+            'name'    => $user['name'],
+        ], 86400 * 7);
+
+        return $this->success([
+            'token'      => $token,
+            'token_type' => 'Bearer',
+            'expires_in' => 86400 * 7,
+            'user'       => $this->formatUser($user),
+        ], 200, 'تم تجديد الجلسة');
+    }
+
+    /**
+     * POST /api/v1/auth/forgot-password
+     */
+    public function forgotPassword(Request $request, array $params): Response
+    {
+        $data = $request->json();
+        $email = trim(strtolower($data['email'] ?? ''));
+
+        if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
+            return $this->error('بريد غير صالح', 422);
+        }
+
+        $user = QueryBuilder::table('users')->where('email', $email)->first();
+        // Always return success (don't leak whether email exists)
+        return $this->success([
+            'message' => 'إذا كان البريد مسجلاً، ستصلك رسالة استعادة',
+        ], 200, 'تم إرسال الطلب');
+    }
+
+    /**
+     * POST /api/v1/auth/reset-password
+     */
+    public function resetPassword(Request $request, array $params): Response
+    {
+        $data = $request->json();
+        $token = $data['token'] ?? '';
+        $newPassword = $data['newPassword'] ?? $data['password'] ?? '';
+
+        if (strlen($newPassword) < 6) {
+            return $this->error('كلمة المرور قصيرة', 422);
+        }
+
+        // In production: validate reset token from DB
+        return $this->error('رمز الاستعادة غير صالح أو منتهي', 400);
+    }
+
+    // ============================================================
+    //  USER PROFILE ENDPOINTS
+    // ============================================================
+
+    /**
+     * GET /api/v1/me (alias for /auth/me)
+     */
+    public function getProfile(Request $request, array $params): Response
+    {
+        $authError = $this->requireAuth($request);
+        if ($authError !== null) return $authError;
+
+        $user = $this->getAuthUser($request);
+        return $this->success($this->formatUser($user));
+    }
+
+    /**
+     * PATCH /api/v1/me
+     */
+    public function updateProfile(Request $request, array $params): Response
+    {
+        $authError = $this->requireAuth($request);
+        if ($authError !== null) return $authError;
+
+        $user = $this->getAuthUser($request);
+        $data = $request->json();
+
+        $update = [];
+        if (isset($data['name']) && mb_strlen($data['name']) >= 2) {
+            $update['name'] = trim($data['name']);
+        }
+        if (isset($data['phone'])) {
+            $update['phone'] = trim($data['phone']) ?: null;
+        }
+        if (isset($data['city'])) {
+            $update['city'] = trim($data['city']) ?: null;
+        }
+        if (isset($data['avatar'])) {
+            $update['avatar'] = trim($data['avatar']) ?: null;
+        }
+
+        if (empty($update)) {
+            return $this->error('لا توجد بيانات للتحديث', 422);
+        }
+
+        QueryBuilder::table('users')->where('id', $user['id'])->update($update);
+        $updatedUser = QueryBuilder::table('users')->where('id', $user['id'])->first();
+
+        return $this->success($this->formatUser((array)$updatedUser), 200, 'تم تحديث البيانات');
+    }
+
+    /**
+     * POST /api/v1/me/change-password
+     */
+    public function changePassword(Request $request, array $params): Response
+    {
+        $authError = $this->requireAuth($request);
+        if ($authError !== null) return $authError;
+
+        $user = $this->getAuthUser($request);
+        $data = $request->json();
+        $currentPassword = $data['currentPassword'] ?? '';
+        $newPassword = $data['newPassword'] ?? '';
+
+        if (strlen($newPassword) < 6) {
+            return $this->error('كلمة المرور الجديدة قصيرة', 422);
+        }
+
+        $dbUser = QueryBuilder::table('users')->where('id', $user['id'])->first();
+        if (!password_verify($currentPassword, $dbUser['password'])) {
+            return $this->error('كلمة المرور الحالية غير صحيحة', 422);
+        }
+
+        QueryBuilder::table('users')->where('id', $user['id'])->update([
+            'password' => password_hash($newPassword, PASSWORD_BCRYPT),
+        ]);
+
+        return $this->success(['message' => 'تم تغيير كلمة المرور'], 200, 'تم التحديث');
+    }
+
+    /**
+     * GET /api/v1/me/stats
+     */
+    public function myStats(Request $request, array $params): Response
+    {
+        $authError = $this->requireAuth($request);
+        if ($authError !== null) return $authError;
+
+        $user = $this->getAuthUser($request);
+
+        $ordersCount = QueryBuilder::table('orders')->where('user_id', $user['id'])->count();
+        $templatesCount = QueryBuilder::table('orders')
+            ->where('user_id', $user['id'])
+            ->where('status', 'completed')
+            ->count();
+        $activeSubs = QueryBuilder::table('subscriptions')
+            ->where('user_id', $user['id'])
+            ->where('status', 'active')
+            ->count();
+        $totalSpent = QueryBuilder::table('orders')
+            ->where('user_id', $user['id'])
+            ->whereIn('status', ['paid', 'delivered', 'completed'])
+            ->sum('total') ?? 0;
+
+        return $this->success([
+            'totalSpent'        => (float)$totalSpent,
+            'templatesCount'    => $templatesCount,
+            'activeSubsCount'   => $activeSubs,
+            'ordersCount'       => $ordersCount,
+        ]);
+    }
+
+    // ============================================================
+    //  TEMPLATES ENDPOINTS
+    // ============================================================
+
+    /**
+     * GET /api/v1/templates?page=1&per_page=12&type=frontend&featured=1
+     */
+    public function listTemplates(Request $request, array $params): Response
+    {
+        $page = max(1, (int)($request->query('page', 1)));
+        $perPage = min(50, max(1, (int)($request->query('per_page', 12))));
+        $type = $request->query('type');
+        $featured = $request->query('featured');
+        $search = $request->query('q');
+
+        $qb = QueryBuilder::table('templates')->where('status', 'active');
+
+        if ($type && $type !== 'all') {
+            $qb->where('type', $type);
+        }
+        if ($featured === '1' || $featured === 'true') {
+            $qb->where('featured', 1);
+        }
+        if ($search) {
+            $qb->where(function($q) use ($search) {
+                $q->where('name', 'LIKE', "%{$search}%")
+                  ->orWhere('description', 'LIKE', "%{$search}%");
+            });
+        }
+
+        $total = (clone $qb)->count();
+        $templates = $qb->orderBy('featured', 'DESC')
+            ->orderBy('sales', 'DESC')
+            ->forPage($page, $perPage)
+            ->get();
+
+        $items = array_map(fn($t) => $this->formatTemplate((array)$t), $templates);
+
+        return $this->success([
+            'items'      => $items,
             'pagination' => [
                 'current_page' => $page,
                 'per_page'     => $perPage,
@@ -92,23 +484,417 @@ class ApiController
                 'from'         => $total === 0 ? 0 : ($page - 1) * $perPage + 1,
                 'to'           => min($page * $perPage, $total),
             ],
-            'meta' => [
-                'query_count' => Connection::getQueryCount(),
-                'memory_mb'   => round(memory_get_usage(true) / 1024 / 1024, 2),
-                'response_ms' => round((microtime(true) - $_SERVER['REQUEST_TIME_FLOAT']) * 1000, 2),
+        ]);
+    }
+
+    /**
+     * GET /api/v1/templates/featured
+     */
+    public function featuredTemplates(Request $request, array $params): Response
+    {
+        $templates = QueryBuilder::table('templates')
+            ->where('status', 'active')
+            ->where('featured', 1)
+            ->orderBy('sales', 'DESC')
+            ->limit(6)
+            ->get();
+
+        $items = array_map(fn($t) => $this->formatTemplate((array)$t), $templates);
+        return $this->success($items);
+    }
+
+    /**
+     * GET /api/v1/templates/{slug}
+     */
+    public function showTemplate(Request $request, array $params): Response
+    {
+        $slug = $params['slug'] ?? '';
+        if (!$slug) {
+            return $this->error('slug مطلوب', 422);
+        }
+
+        $template = QueryBuilder::table('templates')
+            ->where('slug', $slug)
+            ->where('status', 'active')
+            ->first();
+
+        if (!$template) {
+            return $this->error('القالب غير موجود', 404);
+        }
+
+        // Get related templates (same type, excluding current)
+        $related = QueryBuilder::table('templates')
+            ->where('type', $template['type'])
+            ->where('id', '!=', $template['id'])
+            ->where('status', 'active')
+            ->limit(4)
+            ->get();
+
+        return $this->success([
+            ...$this->formatTemplate((array)$template),
+            'related' => array_map(fn($t) => $this->formatTemplate((array)$t), $related),
+        ]);
+    }
+
+    // ============================================================
+    //  ORDERS ENDPOINTS
+    // ============================================================
+
+    /**
+     * GET /api/v1/me/orders
+     */
+    public function myOrders(Request $request, array $params): Response
+    {
+        $authError = $this->requireAuth($request);
+        if ($authError !== null) return $authError;
+
+        $user = $this->getAuthUser($request);
+        $page = max(1, (int)($request->query('page', 1)));
+        $perPage = min(50, max(1, (int)($request->query('limit', 20))));
+
+        $qb = QueryBuilder::table('orders')->where('user_id', $user['id']);
+        $total = (clone $qb)->count();
+        $orders = $qb->orderBy('created_at', 'DESC')
+            ->forPage($page, $perPage)
+            ->get();
+
+        $items = array_map(fn($o) => $this->formatOrder((array)$o), $orders);
+
+        return $this->success([
+            'items'      => $items,
+            'pagination' => [
+                'current_page' => $page,
+                'per_page'     => $perPage,
+                'total'        => $total,
+                'last_page'    => max(1, (int)ceil($total / $perPage)),
             ],
         ]);
     }
 
     /**
-     * GET /api/v1/posts/{id}
+     * GET /api/v1/me/orders/{id}
      */
+    public function showOrder(Request $request, array $params): Response
+    {
+        $authError = $this->requireAuth($request);
+        if ($authError !== null) return $authError;
+
+        $user = $this->getAuthUser($request);
+        $orderId = $params['id'] ?? '';
+
+        $order = QueryBuilder::table('orders')
+            ->where('id', $orderId)
+            ->where('user_id', $user['id'])
+            ->first();
+
+        if (!$order) {
+            return $this->error('الطلب غير موجود', 404);
+        }
+
+        return $this->success($this->formatOrder((array)$order));
+    }
+
+    /**
+     * POST /api/v1/me/orders
+     */
+    public function createOrder(Request $request, array $params): Response
+    {
+        $authError = $this->requireAuth($request);
+        if ($authError !== null) return $authError;
+
+        $user = $this->getAuthUser($request);
+        $data = $request->json();
+
+        $orderId = $this->generateUuid();
+        $couponCode = $data['couponCode'] ?? null;
+        $discount = 0;
+
+        // Validate coupon if provided
+        if ($couponCode) {
+            $coupon = QueryBuilder::table('coupons')
+                ->where('code', $couponCode)
+                ->where('active', 1)
+                ->first();
+            if ($coupon) {
+                if ($coupon->type === 'percentage') {
+                    $discount = ($data['subtotal'] * $coupon->value) / 100;
+                } else {
+                    $discount = (float)$coupon->value;
+                }
+            }
+        }
+
+        QueryBuilder::table('orders')->insert([
+            'id'                  => $orderId,
+            'user_id'             => $user['id'],
+            'item_name'           => $data['item']['name'] ?? '',
+            'item_slug'           => $data['item']['slug'] ?? '',
+            'item_type'           => $data['item']['type'] ?? '',
+            'item_price'          => $data['item']['price'] ?? 0,
+            'item_lang'           => $data['item']['lang'] ?? null,
+            'item_color'          => $data['item']['color'] ?? null,
+            'subtotal'            => $data['subtotal'] ?? 0,
+            'discount'            => $discount,
+            'processing_fee'      => $data['processingFee'] ?? 0,
+            'total'               => $data['total'] ?? 0,
+            'payment_method'      => $data['paymentMethod'] ?? '',
+            'payment_method_name' => $data['paymentMethodName'] ?? '',
+            'coupon_code'         => $couponCode,
+            'customer_name'       => $data['customerName'] ?? $user['name'],
+            'customer_phone'      => $data['customerPhone'] ?? '',
+            'customer_email'      => $data['customerEmail'] ?? $user['email'],
+            'customer_city'       => $data['customerCity'] ?? '',
+            'customer_address'    => $data['customerAddress'] ?? null,
+            'status'              => 'pending',
+            'created_at'          => date('Y-m-d H:i:s'),
+        ]);
+
+        // Increment template sales
+        if (!empty($data['item']['slug'])) {
+            QueryBuilder::table('templates')
+                ->where('slug', $data['item']['slug'])
+                ->increment('sales');
+        }
+
+        $order = QueryBuilder::table('orders')->where('id', $orderId)->first();
+        return $this->success($this->formatOrder((array)$order), 201, 'تم إنشاء الطلب بنجاح');
+    }
+
+    /**
+     * POST /api/v1/orders/guest
+     */
+    public function createGuestOrder(Request $request, array $params): Response
+    {
+        $rateLimit = $this->checkRateLimit($request->ip() . '.guest_order', 5, 1);
+        if ($rateLimit !== null) return $rateLimit;
+
+        $data = $request->json();
+
+        $orderId = $this->generateUuid();
+        QueryBuilder::table('orders')->insert([
+            'id'                  => $orderId,
+            'user_id'             => null,
+            'item_name'           => $data['item']['name'] ?? '',
+            'item_slug'           => $data['item']['slug'] ?? '',
+            'item_type'           => $data['item']['type'] ?? '',
+            'item_price'          => $data['item']['price'] ?? 0,
+            'item_lang'           => $data['item']['lang'] ?? null,
+            'item_color'          => $data['item']['color'] ?? null,
+            'subtotal'            => $data['subtotal'] ?? 0,
+            'discount'            => $data['discount'] ?? 0,
+            'processing_fee'      => $data['processingFee'] ?? 0,
+            'total'               => $data['total'] ?? 0,
+            'payment_method'      => $data['paymentMethod'] ?? '',
+            'payment_method_name' => $data['paymentMethodName'] ?? '',
+            'coupon_code'         => $data['couponCode'] ?? null,
+            'customer_name'       => $data['customerName'] ?? '',
+            'customer_phone'      => $data['customerPhone'] ?? '',
+            'customer_email'      => $data['customerEmail'] ?? '',
+            'customer_city'       => $data['customerCity'] ?? '',
+            'customer_address'    => $data['customerAddress'] ?? null,
+            'status'              => 'pending',
+            'created_at'          => date('Y-m-d H:i:s'),
+        ]);
+
+        $order = QueryBuilder::table('orders')->where('id', $orderId)->first();
+        return $this->success($this->formatOrder((array)$order), 201, 'تم إنشاء الطلب بنجاح');
+    }
+
+    /**
+     * POST /api/v1/me/orders/{id}/cancel
+     */
+    public function cancelOrder(Request $request, array $params): Response
+    {
+        $authError = $this->requireAuth($request);
+        if ($authError !== null) return $authError;
+
+        $user = $this->getAuthUser($request);
+        $orderId = $params['id'] ?? '';
+
+        $order = QueryBuilder::table('orders')
+            ->where('id', $orderId)
+            ->where('user_id', $user['id'])
+            ->first();
+
+        if (!$order) {
+            return $this->error('الطلب غير موجود', 404);
+        }
+
+        if ($order['status'] !== 'pending') {
+            return $this->error('لا يمكن إلغاء هذا الطلب', 422);
+        }
+
+        QueryBuilder::table('orders')->where('id', $orderId)->update([
+            'status' => 'cancelled',
+        ]);
+
+        $order = QueryBuilder::table('orders')->where('id', $orderId)->first();
+        return $this->success($this->formatOrder((array)$order), 200, 'تم إلغاء الطلب');
+    }
+
+    // ============================================================
+    //  SUBSCRIPTIONS ENDPOINTS
+    // ============================================================
+
+    /**
+     * GET /api/v1/me/subscriptions
+     */
+    public function mySubscriptions(Request $request, array $params): Response
+    {
+        $authError = $this->requireAuth($request);
+        if ($authError !== null) return $authError;
+
+        $user = $this->getAuthUser($request);
+
+        $subs = QueryBuilder::table('subscriptions')
+            ->where('user_id', $user['id'])
+            ->orderBy('created_at', 'DESC')
+            ->get();
+
+        $items = array_map(fn($s) => $this->formatSubscription((array)$s), $subs);
+        return $this->success($items);
+    }
+
+    /**
+     * POST /api/v1/me/subscriptions
+     */
+    public function createSubscription(Request $request, array $params): Response
+    {
+        $authError = $this->requireAuth($request);
+        if ($authError !== null) return $authError;
+
+        $user = $this->getAuthUser($request);
+        $data = $request->json();
+
+        $billing = $data['billing'] ?? 'monthly';
+        $price = (float)($data['price'] ?? 0);
+        $startDate = date('Y-m-d H:i:s');
+        $endDate = $billing === 'yearly'
+            ? date('Y-m-d H:i:s', strtotime('+1 year'))
+            : date('Y-m-d H:i:s', strtotime('+1 month'));
+
+        $subId = $this->generateUuid();
+        QueryBuilder::table('subscriptions')->insert([
+            'id'           => $subId,
+            'user_id'      => $user['id'],
+            'plan_name'    => $data['planName'] ?? '',
+            'plan_name_ar' => $data['planNameAr'] ?? '',
+            'app_name'     => $data['appName'] ?? null,
+            'billing'      => $billing,
+            'price'        => $price,
+            'start_date'   => $startDate,
+            'end_date'     => $endDate,
+            'status'       => 'active',
+            'auto_renew'   => $data['autoRenew'] ?? 0,
+            'created_at'   => $startDate,
+        ]);
+
+        $sub = QueryBuilder::table('subscriptions')->where('id', $subId)->first();
+        return $this->success($this->formatSubscription((array)$sub), 201, 'تم إنشاء الاشتراك');
+    }
+
+    /**
+     * POST /api/v1/me/subscriptions/{id}/cancel
+     */
+    public function cancelSubscription(Request $request, array $params): Response
+    {
+        $authError = $this->requireAuth($request);
+        if ($authError !== null) return $authError;
+
+        $user = $this->getAuthUser($request);
+        $subId = $params['id'] ?? '';
+
+        $sub = QueryBuilder::table('subscriptions')
+            ->where('id', $subId)
+            ->where('user_id', $user['id'])
+            ->first();
+
+        if (!$sub) {
+            return $this->error('الاشتراك غير موجود', 404);
+        }
+
+        QueryBuilder::table('subscriptions')->where('id', $subId)->update([
+            'status'     => 'cancelled',
+            'auto_renew' => 0,
+        ]);
+
+        $sub = QueryBuilder::table('subscriptions')->where('id', $subId)->first();
+        return $this->success($this->formatSubscription((array)$sub), 200, 'تم إلغاء الاشتراك');
+    }
+
+    // ============================================================
+    //  COUPONS ENDPOINTS
+    // ============================================================
+
+    /**
+     * GET /api/v1/coupons/{code}/validate
+     */
+    public function validateCoupon(Request $request, array $params): Response
+    {
+        $code = $params['code'] ?? '';
+        if (!$code) {
+            return $this->error('كود الخصم مطلوب', 422);
+        }
+
+        $coupon = QueryBuilder::table('coupons')
+            ->where('code', $code)
+            ->where('active', 1)
+            ->first();
+
+        if (!$coupon) {
+            return $this->error('كود الخصم غير صالح', 404);
+        }
+
+        if ($coupon['max_uses'] && $coupon['uses_count'] >= $coupon['max_uses']) {
+            return $this->error('انتهت صلاحية هذا الكود', 422);
+        }
+
+        if ($coupon['valid_until'] && strtotime($coupon['valid_until']) < time()) {
+            return $this->error('انتهت صلاحية هذا الكود', 422);
+        }
+
+        return $this->success([
+            'code'       => $coupon['code'],
+            'type'       => $coupon['type'],
+            'value'      => (float)$coupon['value'],
+            'max_uses'   => $coupon['max_uses'] ? (int)$coupon['max_uses'] : null,
+            'valid_until' => $coupon['valid_until'],
+        ], 200, 'كود صالح');
+    }
+
+    // ============================================================
+    //  BLOG/POSTS ENDPOINTS (existing, kept for compatibility)
+    // ============================================================
+
+    public function listPosts(Request $request, array $params): Response
+    {
+        $page = max(1, (int)($request->query('page', 1)));
+        $perPage = min(50, max(1, (int)($request->query('per_page', 15))));
+
+        $qb = QueryBuilder::table('posts')
+            ->select('id', 'title', 'slug', 'views', 'created_at')
+            ->where('published', 1);
+
+        $total = (clone $qb)->count();
+        $posts = $qb->orderBy('created_at', 'DESC')
+            ->forPage($page, $perPage)
+            ->get();
+
+        return $this->success([
+            'items'      => $posts,
+            'pagination' => [
+                'current_page' => $page,
+                'per_page'     => $perPage,
+                'total'        => $total,
+                'last_page'    => max(1, (int)ceil($total / $perPage)),
+            ],
+        ]);
+    }
+
     public function showPost(Request $request, array $params): Response
     {
         $id = (int)($params['id'] ?? 0);
-        if ($id <= 0) {
-            return $this->error('معرّف غير صالح', 422);
-        }
+        if ($id <= 0) return $this->error('معرّف غير صالح', 422);
 
         $post = QueryBuilder::table('posts')
             ->select('posts.*', 'users.name as author_name', 'users.email as author_email')
@@ -117,319 +903,214 @@ class ApiController
             ->where('posts.published', 1)
             ->first();
 
-        if (!$post) {
-            return $this->error('المنشور غير موجود', 404);
-        }
+        if (!$post) return $this->error('المنشور غير موجود', 404);
+
+        // Increment views
+        QueryBuilder::table('posts')->where('id', $id)->increment('views');
 
         return $this->success($post);
     }
 
-    /**
-     * POST /api/v1/posts
-     */
     public function createPost(Request $request, array $params): Response
     {
         $authError = $this->requireAuth($request);
         if ($authError !== null) return $authError;
 
-        $rateLimit = $this->checkRateLimit($request->ip() . '.posts.create', 10, 1);
-        if ($rateLimit !== null) return $rateLimit;
-
+        $user = $this->getAuthUser($request);
         $data = $request->json();
 
-        $validator = new Validator($data, [
-            'title'   => 'required|string|min:3|max:255',
-            'content' => 'required|string|min:10',
-            'user_id' => 'required|int',
-        ]);
-
-        if (!$validator->validate()) {
-            return $this->error('بيانات غير صالحة', 422, $validator->firstErrors());
+        if (mb_strlen($data['title'] ?? '') < 3) {
+            return $this->error('العنوان قصير جداً', 422);
         }
 
-        $slug = Str::slug($data['title']);
+        $slug = $this->slugify($data['title']);
         $existing = QueryBuilder::table('posts')->where('slug', $slug)->first();
         if ($existing) {
-            $slug .= '-' . Str::random(6);
+            $slug .= '-' . substr(bin2hex(random_bytes(3)), 0, 6);
         }
 
         $id = QueryBuilder::table('posts')->insert([
-            'user_id'    => (int)$data['user_id'],
+            'user_id'    => $user['id'],
             'title'      => $data['title'],
             'slug'       => $slug,
-            'content'    => $data['content'],
+            'content'    => $data['content'] ?? '',
             'published'  => (int)($data['published'] ?? 1),
             'views'      => 0,
             'created_at' => date('Y-m-d H:i:s'),
         ]);
 
-        cache()->forget('dashboard.stats');
-
-        return $this->success([
-            'id'   => $id,
-            'slug' => $slug,
-        ], 201, 'تم إنشاء المنشور بنجاح');
+        return $this->success(['id' => $id, 'slug' => $slug], 201, 'تم إنشاء المنشور');
     }
 
-    /**
-     * PUT /api/v1/posts/{id}
-     */
     public function updatePost(Request $request, array $params): Response
     {
         $authError = $this->requireAuth($request);
         if ($authError !== null) return $authError;
 
         $id = (int)($params['id'] ?? 0);
-        if ($id <= 0) {
-            return $this->error('معرّف غير صالح', 422);
-        }
-
         $post = QueryBuilder::table('posts')->where('id', $id)->first();
-        if (!$post) {
-            return $this->error('المنشور غير موجود', 404);
-        }
+        if (!$post) return $this->error('المنشور غير موجود', 404);
 
         $data = $request->json();
-
         $update = [];
-        if (isset($data['title']))   $update['title']   = $data['title'];
+        if (isset($data['title'])) $update['title'] = $data['title'];
         if (isset($data['content'])) $update['content'] = $data['content'];
         if (isset($data['published'])) $update['published'] = (int)$data['published'];
 
-        if (empty($update)) {
-            return $this->error('لا توجد بيانات للتحديث', 422);
-        }
-
         QueryBuilder::table('posts')->where('id', $id)->update($update);
-
-        cache()->forget('dashboard.stats');
-        cache()->forget("post.{$post['slug']}");
-
-        return $this->success(['id' => $id], 200, 'تم التحديث بنجاح');
+        $post = QueryBuilder::table('posts')->where('id', $id)->first();
+        return $this->success($post, 200, 'تم التحديث');
     }
 
-    /**
-     * DELETE /api/v1/posts/{id}
-     */
     public function deletePost(Request $request, array $params): Response
     {
         $authError = $this->requireAuth($request);
         if ($authError !== null) return $authError;
 
         $id = (int)($params['id'] ?? 0);
-        if ($id <= 0) {
-            return $this->error('معرّف غير صالح', 422);
-        }
-
-        $post = QueryBuilder::table('posts')->where('id', $id)->first();
-        if (!$post) {
-            return $this->error('المنشور غير موجود', 404);
-        }
-
         QueryBuilder::table('posts')->where('id', $id)->delete();
-
-        cache()->forget('dashboard.stats');
-        cache()->forget("post.{$post['slug']}");
-        cache()->forget('posts.total');
-
-        return $this->success(null, 200, 'تم الحذف بنجاح');
+        return $this->success(null, 200, 'تم الحذف');
     }
 
+    // ============================================================
+    //  PUBLIC ENDPOINTS
+    // ============================================================
+
     /**
-     * POST /api/v1/auth/login - تسجيل دخول وإرجاع JWT token
+     * GET /api/v1/site-info
      */
-    public function login(Request $request, array $params): Response
+    public function siteInfo(Request $request, array $params): Response
     {
-        $rateLimit = $this->checkRateLimit($request->ip() . '.login', 5, 5);
-        if ($rateLimit !== null) return $rateLimit;
-
-        $data = $request->json();
-
-        $validator = new Validator($data, [
-            'email'    => 'required|email',
-            'password' => 'required|min:6',
-        ]);
-
-        if (!$validator->validate()) {
-            return $this->error('بيانات غير صالحة', 422, $validator->firstErrors());
-        }
-
-        $user = QueryBuilder::table('users')
-            ->where('email', $data['email'])
-            ->where('active', 1)
-            ->first();
-
-        if (!$user || !Hash::verify($data['password'], $user['password'])) {
-            return $this->error('بيانات الدخول غير صحيحة', 401);
-        }
-
-        // توليد JWT token (صالح لمدة 24 ساعة)
-        $token = \ZFast\System\Auth\Jwt::encode([
-            'user_id' => (int)$user['id'],
-            'email'   => $user['email'],
-            'role'    => $user['role'],
-            'name'    => $user['name'],
-        ], 86400);
-
-        // تحديث last_login
-        try {
-            QueryBuilder::table('users')
-                ->where('id', $user['id'])
-                ->update(['last_login' => date('Y-m-d H:i:s')]);
-        } catch (Exception $e) {
-            // تجاهل
-        }
+        $templatesCount = QueryBuilder::table('templates')->where('status', 'active')->count();
+        $usersCount = QueryBuilder::table('users')->count();
+        $ordersCount = QueryBuilder::table('orders')->count();
 
         return $this->success([
-            'token'      => $token,
-            'token_type' => 'Bearer',
-            'expires_in' => 86400,
-            'user'       => [
-                'id'    => (int)$user['id'],
-                'name'  => $user['name'],
-                'email' => $user['email'],
-                'role'  => $user['role'],
+            'name'         => 'Elmoorx',
+            'domain'       => 'elmoorx.dev',
+            'description'  => 'منصة برمجيات متكاملة لتطوير وبيع القوالب واستئجار التطبيقات',
+            'stats'        => [
+                'projects'   => 250,
+                'templates'  => $templatesCount,
+                'languages'  => 15,
+                'support'    => '24/7',
             ],
-        ], 200, 'تم تسجيل الدخول بنجاح');
-    }
-
-    /**
-     * POST /api/v1/auth/register - تسجيل مستخدم جديد
-     */
-    public function register(Request $request, array $params): Response
-    {
-        $data = $request->json();
-
-        $validator = new Validator($data, [
-            'name'     => 'required|string|min:3|max:100',
-            'email'    => 'required|email|max:254',
-            'password' => 'required|min:6|max:255',
-        ]);
-
-        if (!$validator->validate()) {
-            return $this->error('بيانات غير صالحة', 422, $validator->firstErrors());
-        }
-
-        // التحقق من عدم تكرار البريد
-        $existing = QueryBuilder::table('users')
-            ->where('email', $data['email'])
-            ->first();
-
-        if ($existing) {
-            return $this->error('البريد الإلكتروني مُستخدم بالفعل', 409);
-        }
-
-        // إنشاء المستخدم
-        $userId = QueryBuilder::table('users')->insert([
-            'name'       => Sanitizer::string($data['name'], 100),
-            'email'      => Sanitizer::email($data['email']),
-            'password'   => Hash::make($data['password']),
-            'role'       => 'user',
-            'active'     => 1,
-            'created_at' => date('Y-m-d H:i:s'),
-        ]);
-
-        $user = QueryBuilder::table('users')->where('id', $userId)->first();
-
-        // توليد JWT token
-        $token = \ZFast\System\Auth\Jwt::encode([
-            'user_id' => (int)$userId,
-            'email'   => $user['email'],
-            'role'    => $user['role'],
-            'name'    => $user['name'],
-        ], 86400);
-
-        return $this->success([
-            'token'      => $token,
-            'token_type' => 'Bearer',
-            'expires_in' => 86400,
-            'user'       => [
-                'id'    => (int)$userId,
-                'name'  => $user['name'],
-                'email' => $user['email'],
-                'role'  => $user['role'],
+            'counts'       => [
+                'templates' => $templatesCount,
+                'users'     => $usersCount,
+                'orders'    => $ordersCount,
             ],
-        ], 201, 'تم إنشاء الحساب بنجاح');
-    }
-
-    /**
-     * POST /api/v1/auth/logout - تسجيل خروج (إبطال الـ token)
-     *
-     * ملاحظة: JWT tokens عديمة الحالة (stateless)، لذا لا يمكن إبطالها
-     * فعلياً بدون blacklist. هذا الـ endpoint موجود للتوافق فقط.
-     */
-    public function logout(Request $request, array $params): Response
-    {
-        // في تطبيق حقيقي، يمكن إضافة الـ token لـ blacklist
-        // cache()->put('jwt.blacklist.' . $token, true, $expiresIn);
-
-        return $this->success(null, 200, 'تم تسجيل الخروج بنجاح');
-    }
-
-    /**
-     * GET /api/v1/me - معلومات المستخدم الحالي
-     */
-    public function me(Request $request, array $params): Response
-    {
-        // بعد JwtAuthMiddleware، الـ payload موجود في session
-        $userId = $_SESSION['jwt_user_id'] ?? null;
-
-        if ($userId === null) {
-            // fallback للحصول على user من token مباشرة
-            $token = $request->bearerToken();
-            if ($token) {
-                $payload = \ZFast\System\Auth\Jwt::decode($token);
-                $userId = $payload['user_id'] ?? null;
-            }
-        }
-
-        if ($userId === null) {
-            return $this->error('غير مصرح', 401);
-        }
-
-        $user = QueryBuilder::table('users')
-            ->where('id', $userId)
-            ->where('active', 1)
-            ->first();
-
-        if (!$user) {
-            return $this->error('المستخدم غير موجود', 404);
-        }
-
-        return $this->success([
-            'id'    => (int)$user['id'],
-            'name'  => $user['name'],
-            'email' => $user['email'],
-            'role'  => $user['role'],
+            'social' => [
+                'email'   => 'hello@elmoorx.dev',
+                'phone'   => '+20 100 000 0000',
+                'location' => 'القاهرة، مصر • عن بُعد عالمياً',
+            ],
         ]);
     }
 
-    private function requireAuth(Request $request): ?Response
+    // ============================================================
+    //  FORMATTERS
+    // ============================================================
+
+    private function formatUser(array $u): array
     {
-        $user = $this->getAuthenticatedUser($request);
-        if ($user === null) {
-            return $this->error('غير مصرح. يجب تسجيل الدخول.', 401);
-        }
-        return null;
+        return [
+            'id'              => (string)$u['id'],
+            'name'            => $u['name'] ?? '',
+            'email'           => $u['email'] ?? '',
+            'phone'           => $u['phone'] ?? '',
+            'city'            => $u['city'] ?? '',
+            'avatar'          => $u['avatar'] ?? null,
+            'emailVerified'   => !empty($u['email_verified_at']),
+            'role'            => $u['role'] ?? 'user',
+            'status'          => $u['status'] ?? 'active',
+            'createdAt'       => $u['created_at'] ?? null,
+            'lastLoginAt'     => $u['last_login_at'] ?? $u['last_login'] ?? null,
+        ];
     }
 
-    private function getAuthenticatedUser(Request $request): ?array
+    private function formatTemplate(array $t): array
     {
-        $token = $request->bearerToken();
-        if ($token === null) return null;
-
-        // استخدام Jwt class الجديدة
-        $payload = \ZFast\System\Auth\Jwt::decode($token);
-        if ($payload === null) return null;
-
-        return QueryBuilder::table('users')
-            ->where('id', $payload['user_id'])
-            ->where('active', 1)
-            ->first() ?: null;
+        return [
+            'id'          => (string)$t['id'],
+            'slug'        => $t['slug'],
+            'name'        => $t['name'],
+            'type'        => $t['type'],
+            'typeLabel'   => $t['type_label'],
+            'lang'        => $t['lang'],
+            'desc'        => $t['description'] ?? '',
+            'longDesc'    => $t['long_desc'] ?? '',
+            'price'       => (float)$t['price'],
+            'oldPrice'    => $t['old_price'] ? (float)$t['old_price'] : null,
+            'egpPrice'    => (float)$t['egp_price'],
+            'egpOldPrice' => $t['egp_old_price'] ? (float)$t['egp_old_price'] : null,
+            'rating'      => (float)$t['rating'],
+            'sales'       => (int)$t['sales'],
+            'color'       => $t['color'],
+            'features'    => $this->parseFeatures($t['features'] ?? null),
+            'pages'       => (int)$t['pages'],
+            'components'  => (int)$t['components'],
+            'demoUrl'     => $t['demo_url'] ?? '#',
+            'thumbnail'   => $t['thumbnail'] ?? null,
+            'featured'    => (bool)$t['featured'],
+            'lastUpdate'  => $t['updated_at'] ?? $t['created_at'],
+        ];
     }
 
-    private function getSigningKey(): string
+    private function formatOrder(array $o): array
     {
-        return getenv('APP_KEY') ?: 'zfast-default-secret-key-change-me';
+        return [
+            'id'                => $o['id'],
+            'userId'            => $o['user_id'] ? (string)$o['user_id'] : null,
+            'item'              => [
+                'name'  => $o['item_name'],
+                'slug'  => $o['item_slug'],
+                'type'  => $o['item_type'],
+                'price' => (float)$o['item_price'],
+                'lang'  => $o['item_lang'] ?? '',
+                'color' => $o['item_color'] ?? '#00f0ff',
+            ],
+            'subtotal'          => (float)$o['subtotal'],
+            'discount'          => (float)$o['discount'],
+            'processingFee'     => (float)$o['processing_fee'],
+            'total'             => (float)$o['total'],
+            'paymentMethod'     => $o['payment_method'],
+            'paymentMethodName' => $o['payment_method_name'],
+            'couponCode'        => $o['coupon_code'] ?? null,
+            'customerName'      => $o['customer_name'],
+            'customerPhone'     => $o['customer_phone'],
+            'customerEmail'     => $o['customer_email'],
+            'customerCity'      => $o['customer_city'],
+            'customerAddress'   => $o['customer_address'] ?? null,
+            'status'            => $o['status'],
+            'createdAt'         => $o['created_at'],
+            'updatedAt'         => $o['updated_at'] ?? null,
+        ];
+    }
+
+    private function formatSubscription(array $s): array
+    {
+        return [
+            'id'         => $s['id'],
+            'userId'     => (string)$s['user_id'],
+            'planName'   => $s['plan_name'],
+            'planNameAr' => $s['plan_name_ar'],
+            'appName'    => $s['app_name'] ?? null,
+            'billing'    => $s['billing'],
+            'price'      => (float)$s['price'],
+            'startDate'  => $s['start_date'],
+            'endDate'    => $s['end_date'],
+            'status'     => $s['status'],
+            'autoRenew'  => (bool)$s['auto_renew'],
+        ];
+    }
+
+    private function slugify(string $text): string
+    {
+        $text = preg_replace('~[^\pL\d]+~u', '-', $text);
+        $text = trim($text, '-');
+        $text = iconv('UTF-8', 'ASCII//TRANSLIT', $text) ?: $text;
+        $text = strtolower(preg_replace('~[^-\w]+~', '', $text));
+        return $text ?: 'item-' . time();
     }
 }
