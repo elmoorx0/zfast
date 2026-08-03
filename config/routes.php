@@ -27,6 +27,7 @@
 
 use ZFast\System\Routing\Router;
 use App\Modules\Home\Controllers\HomeController;
+use App\Modules\Home\Controllers\DocsController;
 use App\Modules\Api\Controllers\ApiController;
 
 /** @var Router $router */
@@ -38,6 +39,11 @@ $router->get('/', [HomeController::class, 'apiInfo'])->name('root');
 
 // Health check (no /api prefix for monitoring tools)
 $router->get('/health', [HomeController::class, 'health'])->name('health');
+
+// API Documentation
+$router->get('/docs', [DocsController::class, 'index'])->name('docs');
+$router->get('/api/docs', [DocsController::class, 'index'])->name('api.docs');
+$router->get('/api/v1/openapi.json', [DocsController::class, 'openapi'])->name('api.v1.openapi');
 
 // ============================================================
 //  API Root
