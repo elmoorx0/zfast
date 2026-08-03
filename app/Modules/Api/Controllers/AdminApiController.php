@@ -591,4 +591,204 @@ class AdminApiController
         $updated = QueryBuilder::table('subscriptions')->where('id', $id)->first();
         return $this->success($updated, 200, 'تم تحديث حالة الاشتراك');
     }
+
+
+    // ============================================================
+    //  ANALYTICS
+    // ============================================================
+
+    /**
+     * GET /api/v1/admin/analytics/revenue?period=month
+     */
+    public function revenueChart(Request $request, array $params): Response
+    {
+        $authError = $this->requireAdmin($request);
+        if ($authError !== null) return $authError;
+
+        $period = $request->query('period', 'month');
+
+        $labels = [];
+        $revenue = [];
+        $orders = [];
+
+        if ($period === 'week') {
+            // Last 7 days
+            for ($i = 6; $i >= 0; $i--) {
+                $date = date('Y-m-d', strtotime("-{$i} days"));
+                $labels[] = date('D', strtotime($date));
+
+                $dayRevenue = QueryBuilder::table('orders')
+                    ->whereIn('status', ['paid', 'delivered', 'completed'])
+                    ->where('created_at', 'LIKE', $date . '%')
+                    ->sum('total');
+                $dayOrders = QueryBuilder::table('orders')
+                    ->where('created_at', 'LIKE', $date . '%')
+                    ->count();
+
+                $revenue[] = (float)$dayRevenue;
+                $orders[] = $dayOrders;
+            }
+        } elseif ($period === 'year') {
+            // Last 12 months
+            for ($i = 11; $i >= 0; $i--) {
+                $month = date('Y-m', strtotime("-{$i} months"));
+                $labels[] = date('M Y', strtotime($month . '-01'));
+
+                $monthRevenue = QueryBuilder::table('orders')
+                    ->whereIn('status', ['paid', 'delivered', 'completed'])
+                    ->where('created_at', 'LIKE', $month . '%')
+                    ->sum('total');
+                $monthOrders = QueryBuilder::table('orders')
+                    ->where('created_at', 'LIKE', $month . '%')
+                    ->count();
+
+                $revenue[] = (float)$monthRevenue;
+                $orders[] = $monthOrders;
+            }
+        } else {
+            // Last 30 days (month)
+            for ($i = 29; $i >= 0; $i--) {
+                $date = date('Y-m-d', strtotime("-{$i} days"));
+                $labels[] = date('d/m', strtotime($date));
+
+                $dayRevenue = QueryBuilder::table('orders')
+                    ->whereIn('status', ['paid', 'delivered', 'completed'])
+                    ->where('created_at', 'LIKE', $date . '%')
+                    ->sum('total');
+                $dayOrders = QueryBuilder::table('orders')
+                    ->where('created_at', 'LIKE', $date . '%')
+                    ->count();
+
+                $revenue[] = (float)$dayRevenue;
+                $orders[] = $dayOrders;
+            }
+        }
+
+        return $this->success([
+            'labels'  => $labels,
+            'revenue' => $revenue,
+            'orders'  => $orders,
+            'period'  => $period,
+        ]);
+    }
+
+    /**
+     * GET /api/v1/admin/analytics/activity
+     */
+    public function activityLog(Request $request, array $params): Response
+    {
+        $authError = $this->requireAdmin($request);
+        if ($authError !== null) return $authError;
+
+        $activities = [];
+
+        // Recent orders
+        $recentOrders = QueryBuilder::table('orders')
+            ->select('id', 'item_name', 'customer_name', 'total', 'status', 'created_at')
+            ->orderBy('created_at', 'DESC')
+            ->limit(5)
+            ->get();
+
+        foreach ($recentOrders as $order) {
+            $o = (array)$order;
+            $activities[] = [
+                'type'      => 'order',
+                'icon'      => '📦',
+                'title'     => "طلب جديد: {$o['item_name']}",
+                'subtitle'  => $o['customer_name'] . ' - ' . number_format($o['total']) . ' ج.م',
+                'status'    => $o['status'],
+                'timestamp' => $o['created_at'],
+            ];
+        }
+
+        // Recent users
+        $recentUsers = QueryBuilder::table('users')
+            ->select('id', 'name', 'email', 'created_at')
+            ->orderBy('created_at', 'DESC')
+            ->limit(5)
+            ->get();
+
+        foreach ($recentUsers as $user) {
+            $u = (array)$user;
+            $activities[] = [
+                'type'      => 'user',
+                'icon'      => '👤',
+                'title'     => "مستخدم جديد: {$u['name']}",
+                'subtitle'  => $u['email'],
+                'status'    => 'registered',
+                'timestamp' => $u['created_at'],
+            ];
+        }
+
+        // Recent subscriptions
+        $recentSubs = QueryBuilder::table('subscriptions')
+            ->select('subscriptions.*', 'users.name as user_name')
+            ->join('users', 'users.id', '=', 'subscriptions.user_id')
+            ->orderBy('subscriptions.created_at', 'DESC')
+            ->limit(5)
+            ->get();
+
+        foreach ($recentSubs as $sub) {
+            $s = (array)$sub;
+            $activities[] = [
+                'type'      => 'subscription',
+                'icon'      => '🔄',
+                'title'     => "اشتراك جديد: {$s['plan_name_ar']}",
+                'subtitle'  => $s['user_name'] . ' - ' . number_format($s['price']) . ' ج.م',
+                'status'    => $s['status'],
+                'timestamp' => $s['created_at'],
+            ];
+        }
+
+        // Recent contact messages
+        $recentMessages = QueryBuilder::table('contact_messages')
+            ->select('id', 'name', 'email', 'service', 'created_at')
+            ->orderBy('created_at', 'DESC')
+            ->limit(5)
+            ->get();
+
+        foreach ($recentMessages as $msg) {
+            $m = (array)$msg;
+            $activities[] = [
+                'type'      => 'message',
+                'icon'      => '💬',
+                'title'     => "رسالة تواصل: {$m['name']}",
+                'subtitle'  => $m['service'] ?: 'استفسار عام',
+                'status'    => 'new',
+                'timestamp' => $m['created_at'],
+            ];
+        }
+
+        // Sort by timestamp
+        usort($activities, function($a, $b) {
+            return strtotime($b['timestamp']) - strtotime($a['timestamp']);
+        });
+
+        return $this->success(array_slice($activities, 0, 15));
+    }
+
+    /**
+     * GET /api/v1/admin/analytics/top-templates
+     */
+    public function topTemplates(Request $request, array $params): Response
+    {
+        $authError = $this->requireAdmin($request);
+        if ($authError !== null) return $authError;
+
+        $templates = QueryBuilder::table('templates')
+            ->select('id', 'name', 'slug', 'type', 'egp_price', 'sales', 'rating', 'color')
+            ->where('status', 'active')
+            ->orderBy('sales', 'DESC')
+            ->limit(5)
+            ->get();
+
+        $items = array_map(function($t) {
+            $t = (array)$t;
+            $t['revenue'] = (float)($t['egp_price'] * $t['sales']);
+            return $t;
+        }, $templates);
+
+        return $this->success($items);
+    }
+
 }

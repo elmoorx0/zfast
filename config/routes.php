@@ -100,6 +100,12 @@ $router->group(['prefix' => 'api'], function (Router $router) {
             // Dashboard stats
             $router->get('/stats', [AdminApiController::class, 'stats'])->name('api.v1.admin.stats');
 
+
+            // Analytics
+            $router->get('/analytics/revenue', [AdminApiController::class, 'revenueChart'])->name('api.v1.admin.analytics.revenue');
+            $router->get('/analytics/activity', [AdminApiController::class, 'activityLog'])->name('api.v1.admin.analytics.activity');
+            $router->get('/analytics/top-templates', [AdminApiController::class, 'topTemplates'])->name('api.v1.admin.analytics.top-templates');
+
             // Users
             $router->get('/users', [AdminApiController::class, 'listUsers'])->name('api.v1.admin.users.list');
             $router->patch('/users/{id}', [AdminApiController::class, 'updateUser'])->name('api.v1.admin.users.update');
