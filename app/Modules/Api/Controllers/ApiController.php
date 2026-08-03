@@ -1058,6 +1058,128 @@ class ApiController
         ], 201, 'تم إرسال الرسالة بنجاح');
     }
 
+
+    // ============================================================
+    //  BLOG ENDPOINTS
+    // ============================================================
+
+    /**
+     * GET /api/v1/blog/posts?page=1&per_page=10&category=slug&q=search
+     */
+    public function listBlogPosts(Request $request, array $params): Response
+    {
+        $page = max(1, (int)($request->query('page', 1)));
+        $perPage = min(50, max(1, (int)($request->query('per_page', 10))));
+        $categorySlug = $request->query('category');
+        $search = $request->query('q');
+
+        $qb = QueryBuilder::table('posts')
+            ->select('posts.*', 'blog_categories.name as category_name', 'blog_categories.slug as category_slug', 'blog_categories.color as category_color', 'users.name as author_name')
+            ->join('blog_categories', 'blog_categories.id', '=', 'posts.category_id', 'LEFT')
+            ->join('users', 'users.id', '=', 'posts.user_id', 'LEFT')
+            ->where('posts.published', 1);
+
+        if ($categorySlug) {
+            $qb->where('blog_categories.slug', $categorySlug);
+        }
+        if ($search) {
+            $qb->where(function($q) use ($search) {
+                $q->where('posts.title', 'LIKE', "%{$search}%")
+                  ->orWhere('posts.content', 'LIKE', "%{$search}%")
+                  ->orWhere('posts.excerpt', 'LIKE', "%{$search}%");
+            });
+        }
+
+        $total = (clone $qb)->count();
+        $posts = $qb->orderBy('posts.featured', 'DESC')
+            ->orderBy('posts.created_at', 'DESC')
+            ->forPage($page, $perPage)
+            ->get();
+
+        $items = array_map(fn($p) => $this->formatBlogPost((array)$p), $posts);
+
+        return $this->success([
+            'items'      => $items,
+            'pagination' => [
+                'current_page' => $page,
+                'per_page'     => $perPage,
+                'total'        => $total,
+                'last_page'    => max(1, (int)ceil($total / $perPage)),
+            ],
+        ]);
+    }
+
+    /**
+     * GET /api/v1/blog/posts/featured
+     */
+    public function featuredBlogPosts(Request $request, array $params): Response
+    {
+        $posts = QueryBuilder::table('posts')
+            ->select('posts.*', 'blog_categories.name as category_name', 'blog_categories.slug as category_slug', 'blog_categories.color as category_color', 'users.name as author_name')
+            ->join('blog_categories', 'blog_categories.id', '=', 'posts.category_id', 'LEFT')
+            ->join('users', 'users.id', '=', 'posts.user_id', 'LEFT')
+            ->where('posts.published', 1)
+            ->where('posts.featured', 1)
+            ->orderBy('posts.created_at', 'DESC')
+            ->limit(5)
+            ->get();
+
+        $items = array_map(fn($p) => $this->formatBlogPost((array)$p), $posts);
+        return $this->success($items);
+    }
+
+    /**
+     * GET /api/v1/blog/posts/{slug}
+     */
+    public function showBlogPost(Request $request, array $params): Response
+    {
+        $slug = $params['slug'] ?? '';
+        if (!$slug) return $this->error('slug مطلوب', 422);
+
+        $post = QueryBuilder::table('posts')
+            ->select('posts.*', 'blog_categories.name as category_name', 'blog_categories.slug as category_slug', 'blog_categories.color as category_color', 'users.name as author_name', 'users.email as author_email')
+            ->join('blog_categories', 'blog_categories.id', '=', 'posts.category_id', 'LEFT')
+            ->join('users', 'users.id', '=', 'posts.user_id', 'LEFT')
+            ->where('posts.slug', $slug)
+            ->where('posts.published', 1)
+            ->first();
+
+        if (!$post) return $this->error('المقال غير موجود', 404);
+        $post = (array)$post;
+
+        // Increment views
+        QueryBuilder::table('posts')->where('id', $post['id'])->increment('views');
+
+        // Get related posts (same category)
+        $related = QueryBuilder::table('posts')
+            ->select('posts.id', 'posts.title', 'posts.slug', 'posts.excerpt', 'posts.image', 'posts.created_at', 'posts.read_time', 'posts.views', 'blog_categories.name as category_name', 'blog_categories.slug as category_slug', 'blog_categories.color as category_color')
+            ->join('blog_categories', 'blog_categories.id', '=', 'posts.category_id', 'LEFT')
+            ->where('posts.category_id', $post['category_id'])
+            ->where('posts.id', '!=', $post['id'])
+            ->where('posts.published', 1)
+            ->limit(3)
+            ->get();
+
+        return $this->success([
+            ...$this->formatBlogPost($post),
+            'related' => array_map(fn($r) => $this->formatBlogPost((array)$r, true), $related),
+        ]);
+    }
+
+    /**
+     * GET /api/v1/blog/categories
+     */
+    public function listBlogCategories(Request $request, array $params): Response
+    {
+        $categories = QueryBuilder::table('blog_categories')
+            ->select('blog_categories.*')
+            ->selectRaw('(SELECT COUNT(*) FROM posts WHERE posts.category_id = blog_categories.id AND posts.published = 1) as posts_count')
+            ->orderBy('name', 'ASC')
+            ->get();
+
+        return $this->success($categories);
+    }
+
     // ============================================================
     //  FORMATTERS
     // ============================================================
@@ -1163,4 +1285,39 @@ class ApiController
         $text = strtolower(preg_replace('~[^-\w]+~', '', $text));
         return $text ?: 'item-' . time();
     }
+
+    private function formatBlogPost(array $p, bool $summary = false): array
+    {
+        $tags = [];
+        if (!empty($p['tags'])) {
+            $tags = array_map('trim', explode(',', $p['tags']));
+        }
+
+        $post = [
+            'id'            => (string)$p['id'],
+            'title'         => $p['title'],
+            'slug'          => $p['slug'],
+            'excerpt'       => $p['excerpt'] ?? '',
+            'authorName'    => $p['author_name'] ?? '',
+            'views'         => (int)($p['views'] ?? 0),
+            'readTime'      => (int)($p['read_time'] ?? 5),
+            'tags'          => $tags,
+            'image'         => $p['image'] ?? null,
+            'featured'      => (bool)($p['featured'] ?? false),
+            'createdAt'     => $p['created_at'] ?? null,
+            'category'      => [
+                'name'  => $p['category_name'] ?? 'عام',
+                'slug'  => $p['category_slug'] ?? 'general',
+                'color' => $p['category_color'] ?? '#00f0ff',
+            ],
+        ];
+
+        if (!$summary) {
+            $post['content'] = $p['content'] ?? '';
+            $post['authorEmail'] = $p['author_email'] ?? null;
+        }
+
+        return $post;
+    }
+
 }

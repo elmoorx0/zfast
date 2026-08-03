@@ -73,6 +73,13 @@ $router->group(['prefix' => 'api'], function (Router $router) {
         $router->get('/coupons/{code}/validate', [ApiController::class, 'validateCoupon'])->name('api.v1.coupons.validate');
 
 
+
+        // Blog
+        $router->get('/blog/posts', [ApiController::class, 'listBlogPosts'])->name('api.v1.blog.list');
+        $router->get('/blog/posts/featured', [ApiController::class, 'featuredBlogPosts'])->name('api.v1.blog.featured');
+        $router->get('/blog/posts/{slug}', [ApiController::class, 'showBlogPost'])->name('api.v1.blog.show');
+        $router->get('/blog/categories', [ApiController::class, 'listBlogCategories'])->name('api.v1.blog.categories');
+
         // Admin endpoints (require admin role)
         $router->group(['prefix' => 'admin'], function (Router $router) {
             // Dashboard stats
