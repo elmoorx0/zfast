@@ -66,6 +66,12 @@ $router->group(['prefix' => 'api'], function (Router $router) {
         // Guest orders
         $router->post('/orders/guest', [ApiController::class, 'createGuestOrder'])->name('api.v1.orders.guest');
 
+
+        // Notifications
+        $router->get('/me/notifications', [ApiController::class, 'myNotifications'])->name('api.v1.me.notifications');
+        $router->post('/me/notifications/{id}/read', [ApiController::class, 'markNotificationRead'])->name('api.v1.me.notifications.read');
+        $router->post('/me/notifications/read-all', [ApiController::class, 'markAllNotificationsRead'])->name('api.v1.me.notifications.read-all');
+
         // Contact
         $router->post('/contact', [ApiController::class, 'submitContact'])->name('api.v1.contact');
 
@@ -100,7 +106,13 @@ $router->group(['prefix' => 'api'], function (Router $router) {
             $router->get('/orders', [AdminApiController::class, 'listOrders'])->name('api.v1.admin.orders.list');
             $router->patch('/orders/{id}/status', [AdminApiController::class, 'updateOrderStatus'])->name('api.v1.admin.orders.status');
 
-            // Contact Messages
+    
+        // Notifications
+        $router->get('/me/notifications', [ApiController::class, 'myNotifications'])->name('api.v1.me.notifications');
+        $router->post('/me/notifications/{id}/read', [ApiController::class, 'markNotificationRead'])->name('api.v1.me.notifications.read');
+        $router->post('/me/notifications/read-all', [ApiController::class, 'markAllNotificationsRead'])->name('api.v1.me.notifications.read-all');
+
+        // Contact Messages
             $router->get('/contact-messages', [AdminApiController::class, 'listContactMessages'])->name('api.v1.admin.messages.list');
             $router->patch('/contact-messages/{id}/status', [AdminApiController::class, 'updateMessageStatus'])->name('api.v1.admin.messages.status');
             $router->delete('/contact-messages/{id}', [AdminApiController::class, 'deleteContactMessage'])->name('api.v1.admin.messages.delete');

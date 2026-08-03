@@ -655,6 +655,13 @@ class ApiController
         }
 
         $order = QueryBuilder::table('orders')->where('id', $orderId)->first();
+        $this->notifyUser(
+            $user['id'],
+            'order',
+            'طلب جديد تم إنشاؤه',
+            "تم إنشاء طلبك للقالب: {$data['item']['name']} - رقم الطلب: " . substr($orderId, 0, 8),
+            '/dashboard'
+        );
         return $this->success($this->formatOrder((array)$order), 201, 'تم إنشاء الطلب بنجاح');
     }
 
@@ -695,6 +702,13 @@ class ApiController
         ]);
 
         $order = QueryBuilder::table('orders')->where('id', $orderId)->first();
+        $this->notifyUser(
+            $user['id'],
+            'order',
+            'طلب جديد تم إنشاؤه',
+            "تم إنشاء طلبك للقالب: {$data['item']['name']} - رقم الطلب: " . substr($orderId, 0, 8),
+            '/dashboard'
+        );
         return $this->success($this->formatOrder((array)$order), 201, 'تم إنشاء الطلب بنجاح');
     }
 
@@ -788,6 +802,13 @@ class ApiController
         ]);
 
         $sub = QueryBuilder::table('subscriptions')->where('id', $subId)->first();
+        $this->notifyUser(
+            $user['id'],
+            'subscription',
+            'اشتراك جديد تم تفعيله',
+            "تم تفعيل اشتراكك في باقة: {$data['planNameAr']} - السعر: {$price} ج.م",
+            '/dashboard'
+        );
         return $this->success($this->formatSubscription((array)$sub), 201, 'تم إنشاء الاشتراك');
     }
 
@@ -1174,6 +1195,104 @@ class ApiController
             ->get();
 
         return $this->success($categories);
+    }
+
+
+
+
+
+    // ============================================================
+    //  NOTIFICATIONS
+    // ============================================================
+
+    /**
+     * GET /api/v1/me/notifications
+     */
+    public function myNotifications(Request $request, array $params): Response
+    {
+        $authError = $this->requireAuth($request);
+        if ($authError !== null) return $authError;
+
+        $user = $this->getAuthUser($request);
+
+        $notifications = QueryBuilder::table('notifications')
+            ->where('user_id', $user['id'])
+            ->orderBy('created_at', 'DESC')
+            ->limit(50)
+            ->get();
+
+        $items = array_map(function($n) {
+            $n = (array)$n;
+            return [
+                'id'        => (string)$n['id'],
+                'type'      => $n['type'],
+                'title'     => $n['title'],
+                'message'   => $n['message'],
+                'data'      => !empty($n['data']) ? json_decode($n['data'], true) : null,
+                'read'      => !empty($n['read_at']),
+                'createdAt' => $n['created_at'],
+            ];
+        }, $notifications);
+
+        $unreadCount = count(array_filter($items, fn($n) => !$n['read']));
+
+        return $this->success([
+            'items'       => $items,
+            'unreadCount' => $unreadCount,
+        ]);
+    }
+
+    /**
+     * POST /api/v1/me/notifications/{id}/read
+     */
+    public function markNotificationRead(Request $request, array $params): Response
+    {
+        $authError = $this->requireAuth($request);
+        if ($authError !== null) return $authError;
+
+        $user = $this->getAuthUser($request);
+        $id = (int)($params['id'] ?? 0);
+
+        QueryBuilder::table('notifications')
+            ->where('id', $id)
+            ->where('user_id', $user['id'])
+            ->update(['read_at' => date('Y-m-d H:i:s')]);
+
+        return $this->success(null, 200, 'تم تعليم الإشعار كمقروء');
+    }
+
+    /**
+     * POST /api/v1/me/notifications/read-all
+     */
+    public function markAllNotificationsRead(Request $request, array $params): Response
+    {
+        $authError = $this->requireAuth($request);
+        if ($authError !== null) return $authError;
+
+        $user = $this->getAuthUser($request);
+
+        QueryBuilder::table('notifications')
+            ->where('user_id', $user['id'])
+            ->whereNull('read_at')
+            ->update(['read_at' => date('Y-m-d H:i:s')]);
+
+        return $this->success(null, 200, 'تم تعليم جميع الإشعارات كمقروءة');
+    }
+
+    /**
+     * إنشاء إشعار للمستخدم
+     */
+    private function notifyUser(int $userId, string $type, string $title, string $message, ?string $link = null, ?array $data = null): void
+    {
+        QueryBuilder::table('notifications')->insert([
+            'user_id'    => $userId,
+            'type'       => $type,
+            'title'      => $title,
+            'message'    => $message,
+            'data'       => $data ? json_encode($data, JSON_UNESCAPED_UNICODE) : null,
+            'read_at'    => null,
+            'created_at' => date('Y-m-d H:i:s'),
+        ]);
     }
 
     // ============================================================
