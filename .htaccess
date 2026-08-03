@@ -1,0 +1,93 @@
+# ============================================================
+#  .htaccess الرئيسي - إعادة التوجيه إلى /public/
+#  ضع هذا الملف في جذر الموقع (htdocs/ أو public_html/)
+#
+#  هذا الملف:
+#  1. يُعيد توجيه كل الطلبات إلى /public/index.php
+#  2. يحمي المجلدات الحساسة (storage, system, app, config)
+#  3. يمنع الوصول لملفات .env و .json و .log
+#  4. يُعطّل تصفح المجلدات
+# ============================================================
+
+# تفعيل Rewrite Engine
+RewriteEngine On
+
+# ============================================================
+#  حماية الملفات الحساسة من الوصول المباشر
+# ============================================================
+
+# منع الوصول لملف .env (يحتوي على كلمات مرور!)
+<FilesMatch "^\.env(\.|$)">
+    Order allow,deny
+    Deny from all
+</FilesMatch>
+
+# منع الوصول لملفات الإعدادات والكاش
+<FilesMatch "\.(env|lock|log|md|yml|yaml|xml|cache|sql)$">
+    Order allow,deny
+    Deny from all
+</FilesMatch>
+
+# منع الوصول للملفات المخفية (مثل .git, .htaccess نفسها)
+<FilesMatch "^\.">
+    Order allow,deny
+    Deny from all
+</FilesMatch>
+
+# منع الوصول لـ backup files
+<FilesMatch "~$|\.bak$|\.swp$|\.tmp$">
+    Order allow,deny
+    Deny from all
+</FilesMatch>
+
+# ============================================================
+#  حماية المجلدات الحساسة
+# ============================================================
+
+# منع الوصول المباشر لهذه المجلدات (إعادة توجيه للرئيسية)
+RedirectMatch 301 ^/storage(.*)$ / [L]
+RedirectMatch 301 ^/system(.*)$ / [L]
+RedirectMatch 301 ^/app(.*)$ / [L]
+RedirectMatch 301 ^/config(.*)$ / [L]
+RedirectMatch 301 ^/database(.*)$ / [L]
+RedirectMatch 301 ^/tests(.*)$ / [L]
+RedirectMatch 301 ^/vendor(.*)$ / [L]
+
+# ============================================================
+#  تعطيل تصفح المجلدات
+# ============================================================
+Options -Indexes -ExecCGI -Includes
+
+# ============================================================
+#  إعادة توجيه كل الطلبات إلى /public/
+# ============================================================
+
+# إذا كان الطلب ليس داخل /public/، أعد توجيهه
+RewriteCond %{REQUEST_URI} !^/public/
+RewriteRule ^(.*)$ /public/$1 [L]
+
+# منع تنفيذ PHP خارج public/
+<FilesMatch "\.php$">
+    RewriteCond %{REQUEST_URI} !^/public/
+    RewriteRule (.*) /public/index.php [L]
+</FilesMatch>
+
+# ============================================================
+#  Charset Default
+# ============================================================
+AddDefaultCharset UTF-8
+
+# ============================================================
+#  تعطيل توقيع الخادم (للأمان)
+# ============================================================
+ServerSignature Off
+
+# ============================================================
+#  Headers أمنية أساسية (إضافية، الـ Application يطبق المزيد)
+# ============================================================
+<IfModule mod_headers.c>
+    Header set X-Content-Type-Options "nosniff"
+    Header set X-Frame-Options "SAMEORIGIN"
+    Header set X-XSS-Protection "1; mode=block"
+    Header set Referrer-Policy "strict-origin-when-cross-origin"
+</IfModule>

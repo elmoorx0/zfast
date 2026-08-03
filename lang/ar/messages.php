@@ -1,0 +1,43 @@
+<?php
+/**
+ * Arabic translations - messages
+ */
+
+return [
+    'welcome'      => 'مرحباً بك',
+    'login'        => 'تسجيل الدخول',
+    'logout'       => 'تسجيل الخروج',
+    'register'     => 'إنشاء حساب',
+    'email'        => 'البريد الإلكتروني',
+    'password'     => 'كلمة المرور',
+    'name'         => 'الاسم',
+    'confirm_password' => 'تأكيد كلمة المرور',
+    'remember_me'  => 'تذكرني',
+    'forgot_password'  => 'نسيت كلمة المرور؟',
+    'dashboard'    => 'لوحة التحكم',
+    'settings'     => 'الإعدادات',
+    'profile'      => 'الملف الشخصي',
+    'save'         => 'حفظ',
+    'cancel'       => 'إلغاء',
+    'delete'       => 'حذف',
+    'edit'         => 'تعديل',
+    'create'       => 'إنشاء',
+    'search'       => 'بحث',
+    'actions'      => 'إجراءات',
+    'status'       => 'الحالة',
+    'date'         => 'التاريخ',
+    'yes'          => 'نعم',
+    'no'           => 'لا',
+    'loading'      => 'جاري التحميل...',
+    'no_data'      => 'لا توجد بيانات',
+    'success'      => 'تم بنجاح',
+    'error'        => 'حدث خطأ',
+    'warning'      => 'تحذير',
+    'info'         => 'معلومات',
+    'confirm_delete' => 'هل أنت متأكد من الحذف؟',
+    'page_not_found' => 'الصفحة غير موجودة',
+    'unauthorized'   => 'غير مصرح',
+    'forbidden'      => 'ممنوع',
+    'server_error'   => 'خطأ في الخادم',
+    'maintenance'    => 'الموقع تحت الصيانة',
+];

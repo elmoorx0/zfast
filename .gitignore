@@ -1,0 +1,80 @@
+# ZFast Framework - .gitignore
+
+# === Environment ===
+.env
+.env.local
+.env.production
+.env.development
+
+# === Composer ===
+vendor/
+composer.lock
+
+# === Storage (runtime data) ===
+storage/cache/*
+!storage/cache/.gitkeep
+!storage/cache/.gitignore
+storage/logs/*
+!storage/logs/.gitkeep
+!storage/logs/.gitignore
+storage/framework/*
+!storage/framework/.gitkeep
+storage/sessions/*
+!storage/sessions/.gitkeep
+storage/queue/*
+!storage/queue/.gitkeep
+storage/backups/*
+!storage/backups/.gitkeep
+storage/views/*
+!storage/views/.gitkeep
+
+# === Compiled cache ===
+*.cache
+*.tmp
+
+# === IDE ===
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+.netbeans
+.netbeansnbproject
+.settings/
+.project
+.buildpath
+
+# === OS ===
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# === Logs ===
+*.log
+!storage/logs/.gitignore
+
+# === Debug ===
+debug.log
+error.log
+
+# === Test coverage ===
+coverage/
+.coverage
+phpunit.xml
+.phpunit.result.cache
+
+# === Build artifacts ===
+build/manifest.json
+public/manifest.json
+*.zip
+*.tar.gz
+*.tgz
+
+# === Node (if used for assets) ===
+node_modules/
+npm-debug.log
+yarn-error.log
+
+# === Temporary files ===
+tmp/
+temp/

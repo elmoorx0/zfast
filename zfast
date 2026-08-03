@@ -1,0 +1,34 @@
+#!/usr/bin/env php
+<?php
+/**
+ * zfast - نقطة الدخول لأداة CLI
+ *
+ * الاستخدام:
+ *   php zfast <command> [args]
+ *
+ * @package ZFast
+ */
+
+// تحديد المسار الأساسي
+$basePath = dirname(__FILE__);
+
+// تحميل autoloader الأساسي
+require_once $basePath . '/system/Core/ClassLoader.php';
+require_once $basePath . '/system/Core/Container.php';
+require_once $basePath . '/system/Core/Application.php';
+
+// تحميل DotEnv لقراءة .env إن وُجد
+require_once $basePath . '/system/Support/DotEnv.php';
+\ZFast\System\Support\DotEnv::load($basePath . '/.env');
+
+// تسجيل PSR-4 prefixes للـ Console
+$loader = new \ZFast\System\Core\ClassLoader($basePath);
+$loader->addNamespace('ZFast\\System\\', $basePath . '/system');
+$loader->addNamespace('App\\',          $basePath . '/app');
+$loader->register();
+
+// تشغيل Console
+require_once $basePath . '/system/Console/Console.php';
+
+$console = new \ZFast\System\Console\Console($basePath, $argv);
+exit($console->run());
