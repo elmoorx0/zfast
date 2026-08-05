@@ -1121,4 +1121,113 @@ class AdminApiController
         return $this->success($items);
     }
 
+
+
+    // ============================================================
+    //  EMAIL NOTIFICATIONS
+    // ============================================================
+
+    private function sendEmailNotification(string $to, string $subject, string $body): bool
+    {
+        $headers = [
+            'MIME-Version: 1.0',
+            'Content-Type: text/html; charset=UTF-8',
+            'From: Elmoorx <noreply@elmoorx.com>',
+        ];
+
+        $htmlBody = '<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="UTF-8">'
+                  . '<style>body{font-family:Cairo,Arial,sans-serif;background:#0a0f1c;color:#f8fafc;padding:20px;}'
+                  . '.container{max-width:600px;margin:0 auto;background:#111827;border-radius:16px;padding:30px;border:1px solid rgba(0,240,255,0.2);}'
+                  . '.logo{font-size:24px;font-weight:800;color:#00f0ff;text-align:center;margin-bottom:20px;}'
+                  . '.content{color:#cbd5e1;line-height:1.8;font-size:14px;}'
+                  . '.footer{margin-top:24px;padding-top:16px;border-top:1px solid rgba(255,255,255,0.1);font-size:12px;color:#64748b;text-align:center;}'
+                  . '</style></head><body><div class="container">'
+                  . '<div class="logo">Elmoorx</div>'
+                  . '<div class="content">' . $body . '</div>'
+                  . '<div class="footer">(c) ' . date('Y') . ' Elmoorx</div>'
+                  . '</div></body></html>';
+
+        return @mail($to, '=?UTF-8?B?' . base64_encode($subject) . '?=', $htmlBody, implode("\r\n", $headers));
+    }
+
+    private function notifyAdmin(string $type, string $title, string $message): void
+    {
+        $admins = QueryBuilder::table('users')->where('role', 'admin')->where('active', 1)->get();
+        foreach ($admins as $admin) {
+            $this->sendEmailNotification($admin->email, $title, $message);
+        }
+    }
+
+    // ============================================================
+    //  EXPORT
+    // ============================================================
+
+    public function exportData(Request $request, array $params): Response
+    {
+        $authError = $this->requireAdmin($request);
+        if ($authError !== null) return $authError;
+
+        $type = $params['type'] ?? '';
+        $format = $request->query('format', 'json');
+        $allowedTypes = ['users', 'orders', 'subscriptions', 'messages', 'templates'];
+
+        if (!in_array($type, $allowedTypes)) {
+            return $this->error('نوع غير صالح', 422);
+        }
+
+        $data = [];
+        switch ($type) {
+            case 'users':
+                $data = QueryBuilder::table('users')->select('id', 'name', 'email', 'phone', 'city', 'role', 'status', 'created_at')->orderBy('created_at', 'DESC')->get();
+                break;
+            case 'orders':
+                $data = QueryBuilder::table('orders')->select('id', 'item_name', 'customer_name', 'customer_email', 'total', 'payment_method', 'status', 'created_at')->orderBy('created_at', 'DESC')->get();
+                break;
+            case 'subscriptions':
+                $data = QueryBuilder::table('subscriptions')->select('subscriptions.*', 'users.name as user_name')->join('users', 'users.id', '=', 'subscriptions.user_id')->orderBy('subscriptions.created_at', 'DESC')->get();
+                break;
+            case 'messages':
+                $data = QueryBuilder::table('contact_messages')->select('id', 'name', 'email', 'service', 'budget', 'message', 'status', 'created_at')->orderBy('created_at', 'DESC')->get();
+                break;
+            case 'templates':
+                $data = QueryBuilder::table('templates')->select('id', 'name', 'slug', 'type', 'egp_price', 'sales', 'rating', 'status')->orderBy('created_at', 'DESC')->get();
+                break;
+        }
+
+        if ($format === 'csv') {
+            $csv = '';
+            if (!empty($data)) {
+                $headers = array_keys((array)$data[0]);
+                $csv = implode(',', $headers) . "\n";
+                foreach ($data as $row) {
+                    $row = (array)$row;
+                    $values = array_map(function($v) { return '"' . str_replace('"', '""', $v ?? '') . '"'; }, $row);
+                    $csv .= implode(',', $values) . "\n";
+                }
+            }
+            return new Response($csv, 200, [
+                'Content-Type' => 'text/csv; charset=UTF-8',
+                'Content-Disposition' => 'attachment; filename="' . $type . '_' . date('Y-m-d') . '.csv"',
+            ]);
+        }
+
+        return $this->success($data);
+    }
+
+    // ============================================================
+    //  CACHE
+    // ============================================================
+
+    public function clearCache(Request $request, array $params): Response
+    {
+        $authError = $this->requireAdmin($request);
+        if ($authError !== null) return $authError;
+
+        $files = glob(sys_get_temp_dir() . '/elmoorx_cache_*.json');
+        $count = 0;
+        foreach ($files as $file) { @unlink($file); $count++; }
+
+        return $this->success(['cleared' => $count], 200, 'تم مسح الكاش');
+    }
+
 }

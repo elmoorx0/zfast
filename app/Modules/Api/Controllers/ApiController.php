@@ -1071,6 +1071,10 @@ class ApiController
             'created_at' => date('Y-m-d H:i:s'),
         ]);
 
+        // Email notification to admins
+        $adminCtrl = new \App\Modules\Api\Controllers\AdminApiController();
+        $adminCtrl->notifyAdmin('contact', 'رسالة تواصل جديدة', "<p><strong>من:</strong> {$name}</p><p><strong>البريد:</strong> {$email}</p><p><strong>الرسالة:</strong> {$message}</p>");
+
         return $this->success([
             'id'      => $id,
             'message' => 'تم استلام رسالتك بنجاح. سنتواصل معك خلال 24 ساعة.',

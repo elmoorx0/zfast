@@ -108,6 +108,11 @@ $router->group(['prefix' => 'api'], function (Router $router) {
 
 
 
+
+            // Export & Cache
+            $router->get('/export/{type}', [AdminApiController::class, 'exportData'])->name('api.v1.admin.export');
+            $router->post('/cache/clear', [AdminApiController::class, 'clearCache'])->name('api.v1.admin.cache.clear');
+
             // Blog Management
             $router->get('/blog', [AdminApiController::class, 'listBlogPosts'])->name('api.v1.admin.blog.list');
             $router->post('/blog', [AdminApiController::class, 'createBlogPost'])->name('api.v1.admin.blog.create');
